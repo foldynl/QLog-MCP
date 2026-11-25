@@ -11,7 +11,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 
 from .errors import InvalidQueryError, RuntimeProtocolError, RuntimeUnavailableError
 
@@ -50,8 +50,9 @@ SourceSelection = Annotated[
             "Names of live data sources advertised by qlog.list_live_sources. Select only "
             "sources relevant to the question, for example ['rig'] for radio connection, "
             "main VFO frequency, amateur band or operating mode. QLog reads only these "
-            "providers, each in its owning thread. Omitted or null selects all sources for "
-            "backward compatibility; an empty list is invalid. Names are supplied by QLog, "
+            "providers, each in its owning thread. Omitted or null on a Heard Me selection "
+            "selects heard_me; otherwise it selects all sources. An empty list is invalid. "
+            "Names are supplied by QLog, "
             "not a fixed MCP enum. This selection applies only to domain='runtime' for schema."
         ),
     ),
@@ -86,6 +87,30 @@ class LiveSources(BaseModel):
             "connected or responsive. This is metadata, not current hardware state."
         )
     )
+
+
+class HeardMeSelection(BaseModel):
+    """Select recent reception reports before QLog builds the snapshot."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+
+    band: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Band name such as 20m or 70cm. Omit to include all bands.",
+    )
+    limit: int | None = Field(
+        default=None,
+        ge=1,
+        le=100,
+        description="Maximum number of matching reports, newest first. Omit for up to 100.",
+    )
+
+    @model_validator(mode="after")
+    def require_selection(self) -> HeardMeSelection:
+        if self.band is None and self.limit is None:
+            raise ValueError("Heard Me selection requires band or limit")
+        return self
 
 
 class LiveContext(BaseModel):
@@ -124,8 +149,17 @@ class RuntimeClient:
         except ValidationError:
             raise RuntimeProtocolError("Invalid QLog runtime sources") from None
 
-    async def context(self, sources: SourceSelection = None) -> LiveContext:
-        result = await self._request("runtime.get_context", sources)
+    async def context(
+        self, sources: SourceSelection = None, heard_me: HeardMeSelection | None = None
+    ) -> LiveContext:
+        source_options = None
+        if heard_me is not None:
+            if sources is None:
+                sources = ["heard_me"]
+            elif "heard_me" not in sources:
+                raise InvalidQueryError("Include heard_me in sources when selecting its reports")
+            source_options = {"heard_me": heard_me.model_dump(exclude_none=True)}
+        result = await self._request("runtime.get_context", sources, source_options)
         try:
             return LiveContext.model_validate(result)
         except ValidationError:
@@ -146,7 +180,12 @@ class RuntimeClient:
             raise RuntimeProtocolError("Invalid QLog runtime schema")
         return result
 
-    async def _request(self, method: str, sources: SourceSelection = None) -> dict[str, Any]:
+    async def _request(
+        self,
+        method: str,
+        sources: SourceSelection = None,
+        source_options: dict[str, dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         writer: asyncio.StreamWriter | None = None
         try:
             if RUNTIME_ENDPOINT is None:
@@ -173,8 +212,14 @@ class RuntimeClient:
                     raise RuntimeProtocolError("Unsupported QLog runtime protocol")
                 if info.get("application") != "QLog":
                     raise RuntimeProtocolError("Invalid QLog runtime application")
-                params = {"sources": sources} if sources is not None else None
-                return await self._exchange(reader, writer, "request", method, params)
+                params: dict[str, Any] = {}
+                if sources is not None:
+                    params["sources"] = sources
+                if source_options is not None:
+                    if info.get("source_options") is not True:
+                        raise RuntimeUnavailableError("Update QLog to use live source options.")
+                    params["options"] = source_options
+                return await self._exchange(reader, writer, "request", method, params or None)
         except TimeoutError:
             raise RuntimeUnavailableError("QLog did not respond in time. Try again.") from None
         except (FileNotFoundError, ConnectionRefusedError):
@@ -236,7 +281,7 @@ class RuntimeClient:
                 error = reply["error"]
                 if params is not None and isinstance(error, dict) and error.get("code") == "invalid_params":
                     raise InvalidQueryError(
-                        "QLog rejected the requested source selection. Refresh "
+                        "QLog rejected the requested source selection or options. Refresh "
                         "qlog.list_live_sources and use the available names."
                     )
                 raise RuntimeProtocolError("QLog runtime rejected the request")

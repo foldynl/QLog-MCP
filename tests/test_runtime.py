@@ -155,6 +155,12 @@ async def test_runtime_tool_surface_is_lazy():
     array = next(item for item in selection["anyOf"] if item.get("type") == "array")
     assert array["minItems"] == 1
     assert array["items"]["minLength"] == 1
+    heard_me_option = live.input_schema["properties"]["heard_me"]
+    assert "QLog applies the band before the limit" in heard_me_option["description"]
+    heard_me = next(item for item in heard_me_option["anyOf"] if item.get("type") == "object")
+    assert heard_me["additionalProperties"] is False
+    limit = heard_me["properties"]["limit"]["anyOf"][0]
+    assert (limit["minimum"], limit["maximum"]) == (1, 100)
     catalog = tools["qlog.list_live_sources"]
     assert catalog.annotations.read_only_hint is True
     assert catalog.output_schema["properties"]["sources"]["description"]
@@ -521,11 +527,65 @@ async def test_source_selection_is_sent_to_qlog(tmp_path, monkeypatch, responses
     ]
 
 
+async def test_heard_me_selection_is_sent_to_qlog(tmp_path, monkeypatch, responses):
+    responses["system.get_info"]["source_options"] = True
+    responses["runtime.get_context"]["values"] = {
+        "heard_me_snapshot": {
+            "map_band": "40m",
+            "reports": [{"receiver_callsign": "OK1AAA", "band": "20m"}],
+            "truncated": False,
+        },
+    }
+    requests = []
+
+    def capture(request, reply):
+        requests.append(request)
+        return reply
+
+    async with (
+        local_peer(tmp_path, monkeypatch, responses, capture),
+        Client(create_server()) as client,
+    ):
+        result = await client.call_tool(
+            "qlog.get_live_context", {"heard_me": {"band": "20m", "limit": 1}}
+        )
+
+    assert requests[-1] == {
+        "id": "request",
+        "method": "runtime.get_context",
+        "params": {
+            "sources": ["heard_me"],
+            "options": {"heard_me": {"band": "20m", "limit": 1}},
+        },
+    }
+    assert result.structured_content == responses["runtime.get_context"]
+
+
+async def test_heard_me_selection_requires_support_without_retry(
+    tmp_path, monkeypatch, responses,
+):
+    async with (
+        local_peer(tmp_path, monkeypatch, responses) as calls,
+        Client(create_server()) as client,
+    ):
+        with pytest.raises(ToolError, match="Update QLog to use live source options"):
+            await client.call_tool("qlog.get_live_context", {"heard_me": {"band": "20m"}})
+    assert calls == ["system.get_info"]
+
+
 @pytest.mark.parametrize("tool, arguments", [
     ("qlog.get_live_context", {"sources": []}),
     ("qlog.get_live_context", {"sources": [17]}),
     ("qlog.get_live_context", {"sources": [""]}),
     ("qlog.get_live_context", {"sources": "rig"}),
+    ("qlog.get_live_context", {"heard_me": {}}),
+    ("qlog.get_live_context", {"heard_me": {"band": " "}}),
+    ("qlog.get_live_context", {"heard_me": {"limit": 0}}),
+    ("qlog.get_live_context", {"heard_me": {"limit": 101}}),
+    ("qlog.get_live_context", {"heard_me": {"limit": True}}),
+    ("qlog.get_live_context", {"heard_me": {"mode": "FT8"}}),
+    ("qlog.get_live_context", {"sources": ["rig"], "heard_me": {"limit": 5}}),
+    ("qlog.get_schema", {"domain": "runtime", "heard_me": {"limit": 5}}),
     ("qlog.get_schema", {"domain": "runtime", "sources": []}),
     ("qlog.get_schema", {"domain": "qso", "sources": ["rig"]}),
     ("qlog.get_schema", {"domain": "catalog", "sources": ["rig"]}),

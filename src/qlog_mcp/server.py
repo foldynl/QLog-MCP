@@ -44,7 +44,7 @@ from .qso import (
     SetComparisonSort,
     SortSpec,
 )
-from .runtime import LiveContext, LiveSources, RuntimeClient, SourceSelection
+from .runtime import HeardMeSelection, LiveContext, LiveSources, RuntimeClient, SourceSelection
 from .setops import SetRelation
 from .usage_log import UsageLoggingMiddleware
 
@@ -233,7 +233,20 @@ def create_server(
         ),
         annotations=READ_ONLY_TOOL,
     )
-    async def get_live_context(sources: SourceSelection = None) -> Annotated[
+    async def get_live_context(
+        sources: SourceSelection = None,
+        heard_me: Annotated[
+            HeardMeSelection | None,
+            Field(
+                description=(
+                    "For questions such as who heard me on 20 m, use "
+                    "{'band': '20m', 'limit': 5} to get the five latest matching reports. "
+                    "QLog applies the band before the limit. When sources is omitted, this "
+                    "selects only heard_me. An explicit sources list must include heard_me."
+                )
+            ),
+        ] = None,
+    ) -> Annotated[
         LiveContext,
         Field(
             description=(
@@ -243,7 +256,7 @@ def create_server(
             )
         ),
     ]:
-        return await runtime.context(sources)
+        return await runtime.context(sources, heard_me)
 
     @server.tool(
         name="qlog.get_capabilities",

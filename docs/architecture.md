@@ -97,8 +97,13 @@ QLog generates the source list from its provider registrations: each source has 
 name and an English description. Listing sources and requesting schema read metadata only.
 MCP forwards a requested `sources` list through IPC; Context selects providers before
 sending requests to their owning threads. Unselected providers are not collected or awaited.
-Omitted selection preserves the original all-provider behavior. An explicit empty list or
-unknown name is rejected without reading state.
+Omitted selection preserves the original all-provider behavior for ordinary reads.
+An explicit empty list or unknown name is rejected without reading state.
+
+For a Heard Me selection, MCP checks `source_options` in `system.get_info` and sends
+the band and limit in the `options` object keyed by source. QLog uses the validator
+registered by the selected source and passes its options to the provider in its owning
+thread. Heard Me filters retained reports before sorting, limiting and serializing them.
 
 QLog collects the selected provider snapshots in their owning threads. MCP forwards the resulting `values`
 and `issues`; a provider timeout is a partial result, while a transport timeout fails the call.

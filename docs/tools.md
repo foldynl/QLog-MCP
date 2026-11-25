@@ -11,6 +11,7 @@ This page is the precise tool contract. For the user-oriented view, start with t
 | Choose a callsign/profile and see the log bounds | `qlog.get_context` | Returns dates, station callsign/grid pairs, operators, and profiles |
 | Discover available live subsystems | `qlog.list_live_sources` | Returns source names and descriptions without collecting state |
 | Read the current radio state | `qlog.get_live_context(sources=["rig"])` | Reads only selected providers from a running QLog instance |
+| See who recently heard me on 20 m | `qlog.get_live_context(heard_me={"band": "20m", "limit": 5})` | Selects only the latest matching Heard Me reports |
 | Learn what this server/database can support | `qlog.get_capabilities`, `qlog.get_schema` | Separates server features from fields available in this database |
 | Inspect one or a small page of actual QSOs | `qso.query` | Returns selected semantic fields with filters, sorting, and pagination |
 | Count or compare many QSOs | `qso.aggregate` | Calculates metrics in SQLite and returns aggregate rows only |
@@ -149,7 +150,7 @@ which amateur band the radio is tuned to, call
 Both schema and live context accept an optional non-empty list `sources`. Names come from
 QLog, not a fixed MCP enum; several names can be selected together. Unknown names are rejected
 by QLog, and invalid shapes are rejected before collecting state. Omitted or null selection
-preserves all-source behavior for backward compatibility; an empty list is invalid.
+preserves all-source behavior for ordinary reads. An empty list is invalid.
 On `qlog.get_schema`, `sources` is supported only with `domain="runtime"`.
 QLog requests snapshots only from selected providers in their owning threads; other providers
 are not read or awaited. This is not output filtering in MCP.
@@ -167,6 +168,24 @@ The selected live context retains the existing envelope:
   "issues": {}
 }
 ```
+
+For recent Heard Me reports, pass `heard_me` to `qlog.get_live_context`.
+For example, ask for the five most recently received reports on 20 m.
+
+```json
+{"heard_me": {"band": "20m", "limit": 5}}
+```
+
+Supply a band, a limit from 1 to 100, or both. Band names such as `20m` and `70cm`
+match the `band` reported by QLog, ignoring letter case and surrounding spaces. QLog applies
+the selection to retained reports before ordering and limiting the result. The limit
+defaults to 100. In `heard_me_snapshot`, `truncated` means more matching reports were
+retained than returned. An empty `reports` list means QLog holds no matching retained
+reports. `map_band` continues to describe the current map display.
+
+The options select only `heard_me` when `sources` is omitted or null. To read additional
+sources in the same call, explicitly include `heard_me` in that list. Older QLog versions
+report that an update is required for this selection. Ordinary live reads remain available.
 
 `qlog.get_schema(domain="runtime")` returns `{"runtime": {"fields": {...}}}`. Each field
 must include `type` and `description` as strings and `nullable` as a boolean. Optional `unit`
