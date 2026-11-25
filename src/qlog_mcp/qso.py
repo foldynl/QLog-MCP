@@ -1097,7 +1097,13 @@ QSO_FIELDS: dict[str, QsoField] = {
         "gridsquare",
         "Uppercase four-character Maidenhead square derived from the contacted station grid; NULL unless GRIDSQUARE is a valid 4-, 6-, or 8-character locator",
     ),
-    "dxcc": _field("dxcc", "integer", "ADIF DXCC numeric entity code of the contacted station; prefer this over country text when filtering by DXCC entity"),
+    "dxcc": _field(
+        "dxcc",
+        "integer",
+        "ADIF DXCC numeric entity code of the contacted station. Prefer this over country text "
+        "for entity filters. 0 means no DXCC entity. Use dxcc > 0 for entity statistics and "
+        "set comparisons.",
+    ),
     "country": _field("country", "string", "Contacted station DXCC entity name as stored in the log; use dxcc for stable entity-code filtering"),
     "continent": _field("cont", "string", "Contact continent code"),
     "cq_zone": _field("cqz", "integer", "Contact CQ zone"),
@@ -1139,7 +1145,12 @@ QSO_FIELDS: dict[str, QsoField] = {
         "my_gridsquare",
         "Uppercase four-character Maidenhead square derived from the logging station grid; NULL unless MY_GRIDSQUARE is a valid 4-, 6-, or 8-character locator",
     ),
-    "my_dxcc": _field("my_dxcc", "integer", "ADIF MY_DXCC numeric DXCC entity code of the logging station"),
+    "my_dxcc": _field(
+        "my_dxcc",
+        "integer",
+        "ADIF MY_DXCC numeric entity code of the logging station. 0 means no DXCC entity. "
+        "Use my_dxcc > 0 for logging-side entity statistics and set comparisons.",
+    ),
     "my_country": _field("my_country", "string", "Local station country"),
     "my_cq_zone": _field("my_cq_zone", "integer", "Local station CQ zone"),
     "my_itu_zone": _field("my_itu_zone", "integer", "Local station ITU zone"),

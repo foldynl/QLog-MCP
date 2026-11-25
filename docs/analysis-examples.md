@@ -39,12 +39,22 @@ one server-side set operation rather than two aggregations and client-side pagin
   "left": {
     "scope": {"station_scope": "all"},
     "key": "dxcc",
-    "filters": {"conditions": [{"field": "band", "op": "eq", "value": "20m"}]}
+    "filters": {
+      "conditions": [
+        {"field": "band", "op": "eq", "value": "20m"},
+        {"field": "dxcc", "op": "gt", "value": 0}
+      ]
+    }
   },
   "right": {
     "scope": {"station_scope": "all"},
     "key": "dxcc",
-    "filters": {"conditions": [{"field": "band", "op": "eq", "value": "15m"}]}
+    "filters": {
+      "conditions": [
+        {"field": "band", "op": "eq", "value": "15m"},
+        {"field": "dxcc", "op": "gt", "value": 0}
+      ]
+    }
   },
   "relation": "left_only"
 }
@@ -66,14 +76,22 @@ every band/mode combination observed in the selected station scope:
   "qso_field": "dxcc",
   "scope": {"station_scope": "all"},
   "qso_filters": {
-    "logic": "or",
-    "conditions": [
-      {"field": "lotw_received", "op": "eq", "value": "Y"},
-      {"field": "qsl_received", "op": "eq", "value": "Y"}
+    "conditions": [{"field": "dxcc", "op": "gt", "value": 0}],
+    "groups": [
+      {
+        "logic": "or",
+        "conditions": [
+          {"field": "lotw_received", "op": "eq", "value": "Y"},
+          {"field": "qsl_received", "op": "eq", "value": "Y"}
+        ]
+      }
     ]
   },
   "catalog_filters": {
-    "conditions": [{"field": "deleted", "op": "eq", "value": false}]
+    "conditions": [
+      {"field": "code", "op": "gt", "value": 0},
+      {"field": "deleted", "op": "eq", "value": false}
+    ]
   },
   "partition_by": ["band", "mode"],
   "relation": "not_matched",
@@ -87,8 +105,9 @@ confirmation filter, so a band/mode with no selected confirmation is retained. T
 rows are absent from the caller-selected QSO population. The server does not claim that they
 are officially needed or creditable.
 
-For a “worked” list, remove the confirmation filter. For a “confirmed” list, choose the
-states accepted by the relevant award rules first. `lotw_received = Y` and
+For a “worked” list, omit the confirmation group and keep the positive DXCC-code filter.
+For a “confirmed” list, choose the states accepted by the relevant award rules first.
+`lotw_received = Y` and
 `qsl_received = Y` are recorded ADIF statuses, not proof that ARRL or another award
 manager has already granted credit. If the question combines callsigns from different
 operating DXCC entities, keep those scopes separate whenever the external award requires
@@ -254,15 +273,21 @@ start time and calculate several metrics in one response:
   "metrics": [
     {"function": "count", "as": "qsos"},
     {"function": "distinct_count", "field": "callsign", "as": "stations"},
-    {"function": "distinct_count", "field": "dxcc", "as": "entities"}
+    {
+      "function": "distinct_count",
+      "field": "dxcc",
+      "as": "entities",
+      "filters": {"conditions": [{"field": "dxcc", "op": "gt", "value": 0}]}
+    }
   ],
   "order_by": [{"field": "month", "direction": "asc"}]
 }
 ```
 
-The returned rows describe activity, not a rate normalized for partial months. If the
-question compares calendar periods of different lengths, explain that limitation or use
-fixed-size UTC buckets. Add `one_per_group` only when the analysis has an explicit
+The entity metric excludes code 0 and missing values. The QSO and station metrics
+still cover the full scoped population. The returned rows describe activity within each
+month. Explain differences in period length or use fixed-size UTC buckets.
+Add `one_per_group` only when the analysis has an explicit
 deduplication key; it is not a universal declaration that duplicate QSOs are invalid.
 
 ## Generic contest calculation
@@ -295,7 +320,8 @@ time interval, one aggregate request can produce neutral building blocks:
     {
       "function": "distinct_count",
       "fields": ["dxcc", "band"],
-      "as": "entity_band_units"
+      "as": "entity_band_units",
+      "filters": {"conditions": [{"field": "dxcc", "op": "gt", "value": 0}]}
     }
   ],
   "calculations": [

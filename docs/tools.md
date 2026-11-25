@@ -415,14 +415,22 @@ DXCC rules, it can ask for the filtered catalog complement without transferring 
   "qso_field": "dxcc",
   "scope": {"station_scope": "all"},
   "qso_filters": {
-    "logic": "or",
-    "conditions": [
-      {"field": "lotw_received", "op": "eq", "value": "Y"},
-      {"field": "qsl_received", "op": "eq", "value": "Y"}
+    "conditions": [{"field": "dxcc", "op": "gt", "value": 0}],
+    "groups": [
+      {
+        "logic": "or",
+        "conditions": [
+          {"field": "lotw_received", "op": "eq", "value": "Y"},
+          {"field": "qsl_received", "op": "eq", "value": "Y"}
+        ]
+      }
     ]
   },
   "catalog_filters": {
-    "conditions": [{"field": "deleted", "op": "eq", "value": false}]
+    "conditions": [
+      {"field": "code", "op": "gt", "value": 0},
+      {"field": "deleted", "op": "eq", "value": false}
+    ]
   },
   "partition_by": ["band", "mode"],
   "relation": "not_matched",
@@ -510,6 +518,11 @@ Several pairs look similar but answer different questions:
 The QSO schema marks contacted-side and logging-side fields with `side` and
 `paired_field`. Use that metadata for award questions: `dxcc` and `callsign` describe the
 other station, while `my_dxcc` and `station_callsign` describe the logging side.
+
+DXCC code `0` means no DXCC entity. The original code is available for inspecting
+records. For entity counts and comparisons, use `dxcc > 0` or `my_dxcc > 0` for the
+logging side. Use a metric-local filter when the same request also counts all QSOs.
+For a DXCC catalog complement, filter the catalog's `code > 0` as well.
 
 Every advertised QSO field has `cardinality` equal to `one` or `many`. Structured list fields also publish an `item_type` and `list_semantics` describing exact matching and the value returned by explosion. Relevant station fields publish `side` (`contacted`, `logging`, `operator`, or `qso`) and, when the opposite field is
 available, `paired_field`. This lets a client distinguish `pota_ref` from `my_pota_ref`, or `callsign` from `station_callsign`, without knowing QLog's physical column names.
@@ -679,7 +692,12 @@ Metrics support `count`, `distinct_count`, `sum`, `avg`, `min`, and `max`. `coun
 `distinct_count` may use `fields` with 1 to 10 scalar semantic fields to count composite units as typed tuples. It excludes a QSO when any tuple component is null or empty and compares text components case-insensitively. For example, after an LLM selects `dxcc` plus `band` as the unit required by an external analysis:
 
 ```json
-{"function":"distinct_count","fields":["dxcc","band"],"as":"band_entities"}
+{
+  "function": "distinct_count",
+  "fields": ["dxcc", "band"],
+  "as": "band_entities",
+  "filters": {"conditions": [{"field": "dxcc", "op": "gt", "value": 0}]}
+}
 ```
 
 Use exactly one of singular `field` or composite `fields`. List fields are intentionally rejected in `fields`; explode a list field as a group dimension so the item relationship remains explicit.

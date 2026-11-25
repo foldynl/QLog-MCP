@@ -13,6 +13,45 @@ from qlog_mcp.qso import LogScope, QsoQuery
 from qlog_mcp.server import create_server
 
 
+async def test_dxcc_guidance_keeps_zero_available_and_counts_only_entities(
+    qlog_database: Path,
+) -> None:
+    with sqlite3.connect(qlog_database) as connection:
+        connection.execute("UPDATE contacts SET dxcc = 0 WHERE id = 1")
+        connection.execute("UPDATE contacts SET dxcc = NULL WHERE id = 2")
+    async with Client(create_server(qlog_database)) as client:
+        schema = (await client.call_tool("qlog.get_schema")).data["qso"]
+        description = schema["fields"]["dxcc"]["description"]
+        assert "0 means no DXCC entity" in description
+        assert "dxcc > 0" in description
+        aggregate = await client.call_tool(
+            "qso.aggregate",
+            {
+                "scope": {"station_scope": "all"},
+                "group_by": [],
+                "metrics": [
+                    {"function": "count", "as": "qsos"},
+                    {
+                        "function": "distinct_count",
+                        "field": "dxcc",
+                        "as": "entities",
+                        "filters": {"conditions": [{"field": "dxcc", "op": "gt", "value": 0}]},
+                    },
+                ],
+            },
+        )
+        raw = await client.call_tool(
+            "qso.query",
+            {
+                "scope": {"station_scope": "all"},
+                "fields": ["id", "dxcc"],
+                "filters": {"conditions": [{"field": "dxcc", "op": "eq", "value": 0}]},
+            },
+        )
+    assert aggregate.data["rows"] == [{"qsos": 4, "entities": 2}]
+    assert raw.data["items"] == [{"id": 1, "dxcc": 0}]
+
+
 @pytest.mark.parametrize("format", ["full", "compact"])
 async def test_received_confirmation_guidance_includes_legacy_verified_records(
     qlog_database: Path, format: str
