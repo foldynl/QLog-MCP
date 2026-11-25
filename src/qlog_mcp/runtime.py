@@ -222,13 +222,10 @@ class RuntimeClient:
                 return await self._exchange(reader, writer, "request", method, params or None)
         except TimeoutError:
             raise RuntimeUnavailableError("QLog did not respond in time. Try again.") from None
-        except (FileNotFoundError, ConnectionRefusedError):
-            raise RuntimeUnavailableError(
-                "QLog is not running. Start QLog to read the current state."
-            ) from None
         except (OSError, NotImplementedError):
             raise RuntimeUnavailableError(
-                "Could not connect to QLog. Check that QLog is running."
+                "Could not connect to QLog for live state. "
+                "Check that QLog is running in this desktop session."
             ) from None
         finally:
             if writer is not None:

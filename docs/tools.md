@@ -225,12 +225,13 @@ Each call opens a connection, verifies `system.get_info` protocol 1, requests th
 source list, selected schema or selected context and closes the connection. The total request timeout is two seconds; the
 response limit is 1 MiB. No database is opened by any runtime tool.
 
-If QLog is closed, a runtime call reports `QLog is not running. Start QLog to read the current
-state.` A timeout reports that QLog did not respond in time; other connection failures report
-that the client could not connect to QLog. Explain these errors in the user's language without
-transport terminology. After a failed live read, the current state is unknown; provide an older
-reading only when the user asks for the last known state. Invalid replies and unsupported protocol
-versions report protocol errors. QSO and catalog operations remain independent.
+When the live connection is unavailable, the client asks the user to check that QLog is
+running in the current desktop session. QLog may already be running with live access
+unavailable. A timeout reports that QLog did not respond in time. Explain these errors
+plainly in the user's language. After a failed live read, the current state is unknown.
+Provide an older reading only when the user asks for the last known state. Invalid replies
+and unsupported protocol versions report protocol errors. QSO and catalog operations remain
+independent.
 If a selected source has disappeared, the call reports that QLog rejected the source selection
 and directs the caller to refresh `qlog.list_live_sources`. It does not silently broaden the
 request to all sources. A source's presence in the list does not imply connection or readiness.

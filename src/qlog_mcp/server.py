@@ -75,9 +75,10 @@ def create_server(
             "call qlog.get_live_context before answering. If this tool is available, try it "
             "before claiming that live state cannot be checked. Questions about recorded "
             "contacts, including the most recent QSO, use the historical QSO tools. "
-            "When QLog is not running, say so plainly in the user's language and ask them "
-            "to start QLog. If a live read fails, report current state as unknown; provide "
-            "a previous reading only when the user asks for the last known state. "
+            "Explain live connection failures in the user's language. Report current state "
+            "as unknown after a failed read. Say QLog is closed only when this is known "
+            "independently. Provide a previous reading only when the user asks for the last "
+            "known state. "
             "Before the first live read, call qlog.list_live_sources to learn which sources "
             "are available and what each covers. Select only sources needed for the question "
             "and pass their names as sources to qlog.get_schema(domain='runtime') and "
@@ -227,9 +228,9 @@ def create_server(
             "in-memory provider snapshots without "
             "new hardware polling or changing QLog. Unavailable or unknown values are null; "
             "partial collection failures preserve other providers' values. Requires running "
-            "QLog, but no database or station scope. If QLog is not running, tell the user "
-            "to start QLog. If this tool fails, current state is unknown; do not answer "
-            "from a previous reading unless the user asks for the last known state."
+            "QLog. This tool is independent of the database and station scope. A failed "
+            "connection leaves the current state unknown. Provide a previous reading only "
+            "when the user asks for the last known state."
         ),
         annotations=READ_ONLY_TOOL,
     )

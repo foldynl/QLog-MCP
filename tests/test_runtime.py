@@ -215,12 +215,13 @@ async def test_missing_runtime_does_not_break_database(
             peer.bind(str(endpoint))
         endpoint.chmod(0o600)
     async with Client(create_server(qlog_database)) as client:
-        with pytest.raises(ToolError, match="QLog is not running"):
+        with pytest.raises(ToolError, match="Could not connect to QLog for live state") as failure:
             await client.call_tool("qlog.get_live_context")
         context = await client.call_tool("qlog.get_context")
         schema = await client.call_tool("qlog.get_schema")
     assert context.data["qso_count"] == 4
     assert "callsign" in schema.data["qso"]["fields"]
+    assert "QLog is not running" not in str(failure.value)
 
 
 async def test_missing_runtime_directory_keeps_database_tools_available(qlog_database, monkeypatch):
