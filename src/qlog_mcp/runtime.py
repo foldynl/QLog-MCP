@@ -9,7 +9,7 @@ import stat
 import sys
 from contextlib import suppress
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 
@@ -50,8 +50,8 @@ SourceSelection = Annotated[
             "Names of live data sources advertised by qlog.list_live_sources. Select only "
             "sources relevant to the question, for example ['rig'] for radio connection, "
             "main VFO frequency, amateur band or operating mode. QLog reads only these "
-            "providers, each in its owning thread. Omitted or null on a Heard Me selection "
-            "selects heard_me; otherwise it selects all sources. An empty list is invalid. "
+            "providers, each in its owning thread. When omitted or null, source options select "
+            "their sources; a request without options selects all sources. An empty list is invalid. "
             "Names are supplied by QLog, "
             "not a fixed MCP enum. This selection applies only to domain='runtime' for schema."
         ),
@@ -113,6 +113,41 @@ class HeardMeSelection(BaseModel):
         return self
 
 
+BandmapDxccStatus = Literal[
+    "new_entity", "new_band", "new_mode", "new_band_and_mode", "new_slot",
+    "worked", "confirmed", "unknown",
+]
+
+
+class BandmapSelection(BaseModel):
+    """Select a short list of cluster spots from QLog's displayed Band Map band."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    dxcc_status: list[BandmapDxccStatus] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=8,
+        description=(
+            "Match any listed QLog DXCC status. For a new entity only, use new_entity. "
+            "For entities new on this band, use new_entity, new_band and new_band_and_mode. "
+            "Omit to include all cluster spots."
+        ),
+    )
+    limit: int | None = Field(
+        default=None,
+        ge=1,
+        le=100,
+        description="Maximum number of matching spots, newest first. Omit for up to five.",
+    )
+
+    @model_validator(mode="after")
+    def require_selection(self) -> BandmapSelection:
+        if self.dxcc_status is None and self.limit is None:
+            raise ValueError("Band Map selection requires dxcc_status or limit")
+        return self
+
+
 class LiveContext(BaseModel):
     """Provider values and collection issues returned by QLog."""
 
@@ -150,16 +185,23 @@ class RuntimeClient:
             raise RuntimeProtocolError("Invalid QLog runtime sources") from None
 
     async def context(
-        self, sources: SourceSelection = None, heard_me: HeardMeSelection | None = None
+        self,
+        sources: SourceSelection = None,
+        heard_me: HeardMeSelection | None = None,
+        bandmap: BandmapSelection | None = None,
     ) -> LiveContext:
-        source_options = None
-        if heard_me is not None:
+        source_options = {
+            name: selection.model_dump(exclude_none=True)
+            for name, selection in (("heard_me", heard_me), ("bandmap", bandmap))
+            if selection is not None
+        }
+        if source_options:
             if sources is None:
-                sources = ["heard_me"]
-            elif "heard_me" not in sources:
-                raise InvalidQueryError("Include heard_me in sources when selecting its reports")
-            source_options = {"heard_me": heard_me.model_dump(exclude_none=True)}
-        result = await self._request("runtime.get_context", sources, source_options)
+                sources = list(source_options)
+            for name in source_options:
+                if name not in sources:
+                    raise InvalidQueryError(f"Include {name} in sources when using its options")
+        result = await self._request("runtime.get_context", sources, source_options or None)
         try:
             return LiveContext.model_validate(result)
         except ValidationError:
@@ -279,7 +321,7 @@ class RuntimeClient:
                 if params is not None and isinstance(error, dict) and error.get("code") == "invalid_params":
                     raise InvalidQueryError(
                         "QLog rejected the requested source selection or options. Refresh "
-                        "qlog.list_live_sources and use the available names."
+                        "qlog.list_live_sources and check that QLog supports the requested options."
                     )
                 raise RuntimeProtocolError("QLog runtime rejected the request")
             if not isinstance(reply["result"], dict):

@@ -104,6 +104,8 @@ For a Heard Me selection, MCP checks `source_options` in `system.get_info` and s
 the band and limit in the `options` object keyed by source. QLog uses the validator
 registered by the selected source and passes its options to the provider in its owning
 thread. Heard Me filters retained reports before sorting, limiting and serializing them.
+Band Map uses the same path to select a short list of retained cluster spots by the DXCC
+status already held by QLog. Only the selected spots are serialized into the response.
 
 QLog collects the selected provider snapshots in their owning threads. MCP forwards the resulting `values`
 and `issues`; a provider timeout is a partial result, while a transport timeout fails the call.

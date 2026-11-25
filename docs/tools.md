@@ -12,6 +12,7 @@ This page is the precise tool contract. For the user-oriented view, start with t
 | Discover available live subsystems | `qlog.list_live_sources` | Returns source names and descriptions without collecting state |
 | Read the current radio state | `qlog.get_live_context(sources=["rig"])` | Reads only selected providers from a running QLog instance |
 | See who recently heard me on 20 m | `qlog.get_live_context(heard_me={"band": "20m", "limit": 5})` | Selects only the latest matching Heard Me reports |
+| Find a few recent cluster spots with a selected DXCC status | `qlog.get_live_context(bandmap={"dxcc_status": ["new_entity"], "limit": 5})` | Filters the displayed Band Map band in QLog before limiting the result |
 | Learn what this server/database can support | `qlog.get_capabilities`, `qlog.get_schema` | Separates server features from fields available in this database |
 | Inspect one or a small page of actual QSOs | `qso.query` | Returns selected semantic fields with filters, sorting, and pagination |
 | Count or compare many QSOs | `qso.aggregate` | Calculates metrics in SQLite and returns aggregate rows only |
@@ -183,9 +184,26 @@ defaults to 100. In `heard_me_snapshot`, `truncated` means more matching reports
 retained than returned. An empty `reports` list means QLog holds no matching retained
 reports. `map_band` continues to describe the current map display.
 
-The options select only `heard_me` when `sources` is omitted or null. To read additional
-sources in the same call, explicitly include `heard_me` in that list. Older QLog versions
-report that an update is required for this selection. Ordinary live reads remain available.
+Options select their corresponding sources when `sources` is omitted or null. To read
+additional sources in the same call, list them together with each source that has options.
+Older QLog versions may reject source options. Update QLog to use an unsupported selection.
+
+Use `bandmap` for a short list of cluster spots on the band shown in QLog's main Band Map.
+For example, find the five latest spots for an entity or band that is new according to QLog.
+
+```json
+{"bandmap": {"dxcc_status": ["new_entity", "new_band", "new_band_and_mode"], "limit": 5}}
+```
+
+Supply `dxcc_status`, `limit`, or both. `dxcc_status` matches any listed QLog status and
+omitting it includes all cluster spots. Use only `new_entity` to select entirely new entities
+in QLog's DXCC context. `limit` is 1–100 and defaults to five. QLog filters before taking the
+newest matching spots. For a question about a specific band, check `values.bandmap_snapshot.band`
+against the requested band. `bandmap_snapshot` includes the displayed band,
+capture time, and compact spot entries with callsign, frequency in MHz, spot time, origin,
+DXCC status and its satellite flag. `truncated` refers to matching cluster spots only.
+An empty list means no matching cluster spots are held. A spot is a report of activity.
+An ordinary `sources=["bandmap"]` read returns the detailed Band Map snapshot in frequency order.
 
 `qlog.get_schema(domain="runtime")` returns `{"runtime": {"fields": {...}}}`. Each field
 must include `type` and `description` as strings and `nullable` as a boolean. Optional `unit`

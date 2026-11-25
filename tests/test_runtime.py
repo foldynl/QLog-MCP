@@ -161,6 +161,20 @@ async def test_runtime_tool_surface_is_lazy():
     assert heard_me["additionalProperties"] is False
     limit = heard_me["properties"]["limit"]["anyOf"][0]
     assert (limit["minimum"], limit["maximum"]) == (1, 100)
+    bandmap_option = live.input_schema["properties"]["bandmap"]
+    assert "before the limit" in bandmap_option["description"]
+    assert "dxcc_status, limit, or both" in bandmap_option["description"]
+    assert "values.bandmap_snapshot.band" in bandmap_option["description"]
+    bandmap = next(item for item in bandmap_option["anyOf"] if item.get("type") == "object")
+    assert bandmap["additionalProperties"] is False
+    statuses = bandmap["properties"]["dxcc_status"]["anyOf"][0]
+    assert (statuses["minItems"], statuses["maxItems"]) == (1, 8)
+    assert statuses["items"]["enum"] == [
+        "new_entity", "new_band", "new_mode", "new_band_and_mode", "new_slot",
+        "worked", "confirmed", "unknown",
+    ]
+    limit = bandmap["properties"]["limit"]["anyOf"][0]
+    assert (limit["minimum"], limit["maximum"]) == (1, 100)
     catalog = tools["qlog.list_live_sources"]
     assert catalog.annotations.read_only_hint is True
     assert catalog.output_schema["properties"]["sources"]["description"]
@@ -574,6 +588,49 @@ async def test_heard_me_selection_requires_support_without_retry(
     assert calls == ["system.get_info"]
 
 
+@pytest.mark.parametrize(("selection", "other_arguments", "sources", "other_options"), [
+    ({"dxcc_status": ["new_entity", "new_band"]}, {}, ["bandmap"], {}),
+    ({"limit": 5}, {"sources": ["rig", "bandmap"]}, ["rig", "bandmap"], {}),
+    (
+        {"dxcc_status": ["new_band"], "limit": 5},
+        {"heard_me": {"limit": 2}},
+        ["heard_me", "bandmap"],
+        {"heard_me": {"limit": 2}},
+    ),
+])
+async def test_bandmap_selection_is_sent_to_qlog(
+    tmp_path, monkeypatch, responses, selection, other_arguments, sources, other_options,
+):
+    responses["system.get_info"]["source_options"] = True
+    responses["runtime.get_context"]["values"] = {
+        "bandmap_snapshot": {
+            "band": "20m",
+            "spots": [{"callsign": "OK1AAA", "frequency_mhz": 14.025, "dxcc_status": "new_band"}],
+            "truncated": True,
+        },
+    }
+    requests = []
+
+    def capture(request, reply):
+        requests.append(request)
+        return reply
+
+    async with (
+        local_peer(tmp_path, monkeypatch, responses, capture) as calls,
+        Client(create_server()) as client,
+    ):
+        result = await client.call_tool(
+            "qlog.get_live_context", {"bandmap": selection, **other_arguments}
+        )
+
+    assert calls == ["system.get_info", "runtime.get_context"]
+    assert requests[-1]["params"] == {
+        "sources": sources,
+        "options": {**other_options, "bandmap": selection},
+    }
+    assert result.structured_content == responses["runtime.get_context"]
+
+
 @pytest.mark.parametrize("tool, arguments", [
     ("qlog.get_live_context", {"sources": []}),
     ("qlog.get_live_context", {"sources": [17]}),
@@ -586,6 +643,14 @@ async def test_heard_me_selection_requires_support_without_retry(
     ("qlog.get_live_context", {"heard_me": {"limit": True}}),
     ("qlog.get_live_context", {"heard_me": {"mode": "FT8"}}),
     ("qlog.get_live_context", {"sources": ["rig"], "heard_me": {"limit": 5}}),
+    ("qlog.get_live_context", {"bandmap": {}}),
+    ("qlog.get_live_context", {"bandmap": {"dxcc_status": []}}),
+    ("qlog.get_live_context", {"bandmap": {"dxcc_status": ["new"]}}),
+    ("qlog.get_live_context", {"bandmap": {"limit": 0}}),
+    ("qlog.get_live_context", {"bandmap": {"limit": 101}}),
+    ("qlog.get_live_context", {"bandmap": {"limit": True}}),
+    ("qlog.get_live_context", {"bandmap": {"band": "20m"}}),
+    ("qlog.get_live_context", {"sources": ["rig"], "bandmap": {"limit": 5}}),
     ("qlog.get_schema", {"domain": "runtime", "heard_me": {"limit": 5}}),
     ("qlog.get_schema", {"domain": "runtime", "sources": []}),
     ("qlog.get_schema", {"domain": "qso", "sources": ["rig"]}),
@@ -615,7 +680,15 @@ async def test_invalid_source_metadata_is_rejected(tmp_path, monkeypatch, respon
             await client.call_tool("qlog.list_live_sources")
 
 
-async def test_rejected_source_selection_requests_metadata_refresh(tmp_path, monkeypatch, responses):
+@pytest.mark.parametrize("arguments", [
+    {"sources": ["removed"]},
+    {"bandmap": {"limit": 5}},
+])
+async def test_rejected_source_selection_requests_metadata_refresh(
+    tmp_path, monkeypatch, responses, arguments,
+):
+    responses["system.get_info"]["source_options"] = True
+
     def reject(request, reply):
         if request["method"] == "runtime.get_context":
             return {"id": request["id"], "error": {
@@ -624,10 +697,11 @@ async def test_rejected_source_selection_requests_metadata_refresh(tmp_path, mon
         return reply
 
     async with (
-        local_peer(tmp_path, monkeypatch, responses, reject),
+        local_peer(tmp_path, monkeypatch, responses, reject) as calls,
         Client(create_server()) as client,
     ):
         with pytest.raises(ToolError, match="source selection") as failure:
-            await client.call_tool("qlog.get_live_context", {"sources": ["removed"]})
+            await client.call_tool("qlog.get_live_context", arguments)
+    assert calls == ["system.get_info", "runtime.get_context"]
     assert "qlog.list_live_sources" in str(failure.value)
     assert "private-peer-details" not in str(failure.value)

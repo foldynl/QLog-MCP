@@ -44,7 +44,14 @@ from .qso import (
     SetComparisonSort,
     SortSpec,
 )
-from .runtime import HeardMeSelection, LiveContext, LiveSources, RuntimeClient, SourceSelection
+from .runtime import (
+    BandmapSelection,
+    HeardMeSelection,
+    LiveContext,
+    LiveSources,
+    RuntimeClient,
+    SourceSelection,
+)
 from .setops import SetRelation
 from .usage_log import UsageLoggingMiddleware
 
@@ -242,8 +249,20 @@ def create_server(
                 description=(
                     "For questions such as who heard me on 20 m, use "
                     "{'band': '20m', 'limit': 5} to get the five latest matching reports. "
-                    "QLog applies the band before the limit. When sources is omitted, this "
-                    "selects only heard_me. An explicit sources list must include heard_me."
+                    "QLog applies the band before the limit. This selects heard_me when "
+                    "sources is omitted. An explicit sources list must include heard_me."
+                )
+            ),
+        ] = None,
+        bandmap: Annotated[
+            BandmapSelection | None,
+            Field(
+                description=(
+                    "Get brief, recent cluster spots on the band displayed in QLog's main "
+                    "Band Map. Supply dxcc_status, limit, or both. QLog filters before the limit. "
+                    "Check values.bandmap_snapshot.band for any band requested by the user. "
+                    "This selects bandmap when sources is omitted. Include bandmap if sources "
+                    "is explicit."
                 )
             ),
         ] = None,
@@ -257,7 +276,7 @@ def create_server(
             )
         ),
     ]:
-        return await runtime.context(sources, heard_me)
+        return await runtime.context(sources, heard_me, bandmap)
 
     @server.tool(
         name="qlog.get_capabilities",
