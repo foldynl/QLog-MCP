@@ -16,6 +16,7 @@ try {
         --name $name `
         --distpath dist --workpath build/windows --specpath build/windows `
         --recursive-copy-metadata qlog-mcp `
+        --collect-all tzdata `
         packaging/windows/entrypoint.py
 
     $artifact = Join-Path "dist" "$name.exe"

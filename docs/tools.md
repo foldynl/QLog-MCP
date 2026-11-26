@@ -740,6 +740,51 @@ not establish that the selected scope contains no QSOs.
 
 `one_per_group` can keep the `first` or `last` matching QSO for every combination of its fields. Scope and filters are applied first; selection uses QSO datetime and contact ID as a deterministic tie-breaker. For first/last known starts within each group, apply a top-level `datetime` `is_not_null` filter before this selection. The ordinary `sort`, `limit`, and `offset` are then applied to the selected complete QSO rows. A list-valued field groups by its complete stored string here; per-item explosion belongs to `qso.aggregate`.
 
+Calendar fields `year`, `month`, `day`, `hour` and `weekday` describe the UTC QSO start
+and support projection, filtering, sorting and aggregation. For the operator's local
+routine, `qso.query` and `qso.aggregate` accept `timezone`, an IANA name such as
+`Europe/Prague`, with default `UTC`. It affects only `local_day` (`YYYY-MM-DD` date),
+`local_hour` (0–23) and `local_weekday` (ISO 1 Monday through 7 Sunday), everywhere those
+fields are used: filters, projection, sorting, grouping, metrics and `one_per_group`.
+Other QSO tools use these fields in UTC and do not accept `timezone`.
+
+Choose the operator's timezone explicitly from the question or known operator settings.
+The server, client and LLM locations do not select it. This is one chosen timezone for
+the whole request, not a reconstruction of the operator's location for each historical QSO.
+An unknown timezone is rejected before opening the database. Non-default `timezone` is
+echoed at the response root; the key is omitted for UTC. It is never written to usage logs.
+System selectors such as `localtime` and `posixrules`, and `posix/` or `right/` names,
+are rejected; choose an explicit IANA zone.
+
+Conversion applies the timezone's historical UTC offsets and daylight-saving rules at
+each QSO instant. A skipped spring hour has no group; the two occurrences of a repeated
+autumn hour share the same `local_hour` group because this is an hour-of-day dimension.
+Missing or unparseable starts produce null local fields. No empty days or hours are filled.
+Original datetime fields, `scope.date_from`/`date_to`, existing UTC calendar fields and
+minute/hour buckets stay UTC even when `timezone` is supplied. To select a local date
+range, filter `local_day` instead of using UTC scope dates for that range.
+
+For example, count the first matching QSO per local day during weekend evenings:
+
+```json
+{
+  "scope": {"station_scope": "all"},
+  "timezone": "Europe/Prague",
+  "filters": {"conditions": [
+    {"field": "local_weekday", "op": "in", "value": [6, 7]},
+    {"field": "local_hour", "op": "between", "value": [18, 21]}
+  ]},
+  "one_per_group": {"fields": ["local_day"], "keep": "first"},
+  "group_by": ["local_weekday"],
+  "metrics": [{"function": "count", "as": "active_evenings"}]
+}
+```
+
+The inclusive hour bounds select 18:00 up to, but excluding, 22:00 local time. Scope
+and filters run before `one_per_group`, so this counts evenings with a matching QSO,
+not the hours when the operator first switched on the radio. For personal results,
+select that operator through the scope.
+
 Use the semantic `band` field for a whole amateur band such as `20m`, including an approximate frequency reference such as “14 MHz”. A missing band is derived from the stored frequency and QLog's `bands` table, so band operations include band-only, frequency-only, and combined records. `qlog.get_schema` publishes the available band names and MHz ranges.
 
 Use `frequency` for an exact transmit frequency such as `14.145` MHz or for a subrange. A band-only QSO cannot match because it has no exact frequency. The same distinction applies to `band_rx` and `frequency_rx`.
@@ -789,13 +834,18 @@ For example, after an LLM reads external contest rules and selects the appropria
 
 The result is a neutral count for the caller-supplied key, not an official duplicate or score decision.
 
-The additional time dimensions are derived from the UTC QSO start time:
+The UTC calendar fields can also be used directly as group dimensions:
 
 - `year`: `YYYY`
 - `month`: `YYYY-MM`
 - `day`: `YYYY-MM-DD`
 - `hour`: 0 through 23
 - `weekday`: ISO weekday 1 (Monday) through 7 (Sunday)
+
+For a local month, quarter, year or week, bucket `local_day`, for example
+`{"field":"local_day","interval":"month","as":"local_month"}`, with the desired
+`timezone`. This groups by the converted local date; ordinary date/datetime buckets
+retain their UTC semantics.
 
 `group_by` also accepts bucket objects. Set `interval` to `minute`, `hour`, `day`, `week`, `month`, `quarter`, or `year` for a date/datetime field; `minute` and `hour` require a datetime. A minute bucket also requires integer `size` from 1 through 60 and creates fixed-size UTC intervals aligned to the Unix epoch. Weekly buckets return the Monday date and hourly buckets return a UTC timestamp. `qlog.get_schema` publishes every
 exact returned format under `interval_semantics`. Set `bucket_size` for a numeric field; its result is the

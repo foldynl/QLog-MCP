@@ -20,6 +20,7 @@ Ask your AI assistant ordinary questions about your logbook, for example:
 - “Which DXCC entities did I work last year, and which have LoTW confirmation?”
 - “Which DXCC entities did I work on 20 m, but never on 15 m?”
 - “How did my CW activity change over the past six months?”
+- “On which weekend evenings do I usually operate, in Europe/Prague time?”
 - “Which opportunities fit the activities I repeatedly return to, including SAT or EME?”
 - “Show my most recent QSO with each DXCC on 6 m.”
 - “Which POTA references in my log are absent from the current directory?”
@@ -29,6 +30,10 @@ every QSO to the assistant. `qso.operating_patterns` returns compact evidence fo
 opportunity selection, including active-day counts, recent activity, band/mode choices,
 UTC time blocks, contest context and recorded propagation or program references. Choose
 one operator for a personal interpretation. Contexts overlap and missing tags remain unknown.
+
+For local routines, `qso.query` and `qso.aggregate` accept an explicit IANA `timezone`
+and `local_day`, `local_hour`, `local_weekday` fields, including historical daylight saving.
+The timezone defaults to UTC; original timestamps and scope dates stay UTC.
 
 Award and contest rules still belong to the AI assistant and the relevant award programme.
 QLog MCP reports what is recorded in the log; it does not declare an official award,

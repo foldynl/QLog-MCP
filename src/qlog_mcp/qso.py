@@ -6,12 +6,13 @@ import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import UTC, date, datetime
 from enum import Enum
 from typing import Annotated, Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import aiosqlite
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from .database import Database
 from .errors import IncompatibleDatabaseError, InvalidQueryError
@@ -46,6 +47,32 @@ FieldCardinality = Literal["one", "many"]
 FieldSide = Literal["contacted", "logging", "operator", "qso"]
 QsoSchemaFormat = Literal["full", "compact"]
 QsoSchemaOperation = Literal["query", "aggregate", "compare_sets", "operating_patterns"]
+
+
+def _validate_timezone(value: str) -> str:
+    if value in {"localtime", "posixrules"} or value.startswith(("posix/", "right/")):
+        raise ValueError("Use an explicit IANA timezone, not system-local settings")
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        raise ValueError("Unknown IANA timezone; use UTC or a name such as Europe/Prague") from None
+    return value
+
+
+QsoTimezone = Annotated[
+    str,
+    Field(
+        min_length=1,
+        description=(
+            "Operator's IANA timezone, e.g. Europe/Prague; defaults to UTC. Controls only "
+            "local_day, local_hour and local_weekday, including filters and one_per_group. "
+            "DST follows the QSO date. Choose the operator's zone explicitly; the server, "
+            "client and LLM locations are not used. Datetimes, scope date limits and the "
+            "year/month/day/hour/weekday fields remain UTC."
+        ),
+    ),
+    AfterValidator(_validate_timezone),
+]
 
 QSO_UPLOAD_STATUS_VALUES = {
     "Y": "Uploaded and accepted by the online service",
@@ -99,7 +126,7 @@ class HavingOperator(str, Enum):
 
 
 class GroupInterval(str, Enum):
-    """UTC calendar interval used to group a date or datetime field."""
+    """Calendar interval used to group a date or datetime field."""
 
     MINUTE = "minute"
     HOUR = "hour"
@@ -116,11 +143,15 @@ GROUP_INTERVAL_DESCRIPTIONS = {
         "YYYY-MM-DDTHH:MM:00Z; size is required."
     ),
     GroupInterval.HOUR: "UTC hour as YYYY-MM-DDTHH:00:00Z; datetime fields only.",
-    GroupInterval.DAY: "UTC calendar day as YYYY-MM-DD.",
-    GroupInterval.WEEK: "UTC week represented by its Monday date as YYYY-MM-DD.",
-    GroupInterval.MONTH: "UTC calendar month as YYYY-MM.",
-    GroupInterval.QUARTER: "UTC calendar quarter as YYYY-Q1 through YYYY-Q4.",
-    GroupInterval.YEAR: "UTC calendar year as YYYY.",
+    GroupInterval.DAY: "UTC calendar day as YYYY-MM-DD; local_day uses timezone instead.",
+    GroupInterval.WEEK: (
+        "UTC week represented by its Monday date as YYYY-MM-DD; local_day uses timezone instead."
+    ),
+    GroupInterval.MONTH: "UTC calendar month as YYYY-MM; local_day uses timezone instead.",
+    GroupInterval.QUARTER: (
+        "UTC calendar quarter as YYYY-Q1 through YYYY-Q4; local_day uses timezone instead."
+    ),
+    GroupInterval.YEAR: "UTC calendar year as YYYY; local_day uses timezone instead.",
 }
 
 
@@ -594,7 +625,8 @@ class GroupBySpec(BaseModel):
         default=None,
         description=(
             "Time bucket for a date or datetime field; minute and hour require datetime. "
-            "Minute also requires size. Do not combine with bucket_size or explode."
+            "Minute also requires size. Buckets use UTC except local_day uses timezone. "
+            "Do not combine with bucket_size or explode."
         ),
     )
     size: int | None = Field(
@@ -1483,6 +1515,29 @@ DERIVED_GROUP_BY = {
         "expression": "((CAST(strftime('%w', c.\"start_time\") AS INTEGER) + 6) % 7) + 1",
     },
 }
+
+for name, dimension in DERIVED_GROUP_BY.items():
+    QSO_FIELDS[name] = QsoField(
+        column="start_time",
+        value_type=dimension["type"],
+        description=dimension["description"],
+        sql_expression=dimension["expression"].replace("c.", "{table_alias}."),
+        side="qso",
+    )
+
+for name in ("day", "hour", "weekday"):
+    dimension = DERIVED_GROUP_BY[name]
+    QSO_FIELDS[f"local_{name}"] = QsoField(
+        column="start_time",
+        value_type="date" if name == "day" else dimension["type"],
+        description=dimension["description"].replace(
+            "UTC", "Local (qso.query/qso.aggregate timezone; UTC by default)"
+        ),
+        sql_expression=dimension["expression"].replace(
+            'c."start_time"', 'qlog_local_datetime(datetime({table_alias}."start_time"))'
+        ),
+        side="qso",
+    )
 
 DEFAULT_FIELDS = [
     "id",
@@ -2456,11 +2511,12 @@ class QsoQuery:
         sort: list[SortSpec] | None,
         limit: int,
         offset: int,
+        timezone: str = "UTC",
     ) -> dict[str, Any]:
         self._validate_page(limit, offset)
 
         async with self.database.connect() as connection:
-            await self._register_sql_functions(connection)
+            await self._register_sql_functions(connection, timezone)
             columns = await self._available_columns(connection)
             self._require_contacts(columns)
             selected_names = self._resolve_fields(fields, columns)
@@ -2509,7 +2565,7 @@ class QsoQuery:
 
         has_more = len(rows) > limit
         items = [self._serialize_row(row, selected_names) for row in rows[:limit]]
-        return {
+        result = {
             "items": items,
             "fields": selected_names,
             "effective_scope": scope.model_dump(
@@ -2523,6 +2579,9 @@ class QsoQuery:
                 "next_offset": offset + limit if has_more else None,
             },
         }
+        if timezone != "UTC":
+            result["timezone"] = timezone
+        return result
 
     async def aggregate(
         self,
@@ -2536,6 +2595,7 @@ class QsoQuery:
         top_per_group: AggregateTopPerGroup | None,
         order_by: list[AggregateSort] | None,
         limit: int,
+        timezone: str = "UTC",
     ) -> dict[str, Any]:
         if not metrics:
             raise InvalidQueryError("metrics must contain at least one aggregate metric")
@@ -2548,7 +2608,7 @@ class QsoQuery:
             raise InvalidQueryError("limit must be between 1 and 1000")
 
         async with self.database.connect() as connection:
-            await self._register_sql_functions(connection)
+            await self._register_sql_functions(connection, timezone)
             columns = await self._available_columns(connection)
             self._require_contacts(columns)
             group_parameters: list[Any] = []
@@ -2713,6 +2773,8 @@ class QsoQuery:
         }
         if calculation_names:
             result["calculations"] = calculation_names
+        if timezone != "UTC":
+            result["timezone"] = timezone
         return result
 
     def _resolve_aggregate_group_by(
@@ -2874,7 +2936,23 @@ class QsoQuery:
             return {row[1] for row in await cursor.fetchall()}
 
     @staticmethod
-    async def _register_sql_functions(connection: aiosqlite.Connection) -> None:
+    async def _register_sql_functions(
+        connection: aiosqlite.Connection, timezone: str = "UTC"
+    ) -> None:
+        zone = ZoneInfo(timezone)
+
+        def local_datetime(value: str | None) -> str | None:
+            if value is None or timezone == "UTC":
+                return value
+            try:
+                instant = datetime.fromisoformat(value).replace(tzinfo=UTC)
+                return instant.astimezone(zone).replace(tzinfo=None).isoformat(" ")
+            except (ValueError, OverflowError):
+                return None
+
+        await connection.create_function(
+            "qlog_local_datetime", 1, local_datetime, deterministic=True
+        )
         await connection.create_function("qlog_list_has", 3, _list_has, deterministic=True)
         await connection.create_function(
             "qlog_list_values", 2, _list_values, deterministic=True

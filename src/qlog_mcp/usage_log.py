@@ -135,7 +135,7 @@ class UsageLoggingMiddleware(Middleware):
     @classmethod
     def _summarize_arguments(cls, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if tool == "qso.query":
-            return {
+            summary = {
                 "scope": cls._summarize_scope(arguments.get("scope")),
                 "filters": cls._summarize_filters(arguments.get("filters")),
                 "fields": cls._identifiers(arguments.get("fields")),
@@ -146,6 +146,9 @@ class UsageLoggingMiddleware(Middleware):
                 "limit": cls._integer(arguments.get("limit"), 100),
                 "offset": cls._integer(arguments.get("offset"), 0),
             }
+            if "timezone" in arguments:
+                summary["has_timezone"] = True
+            return summary
         if tool == "qso.operating_patterns":
             return {
                 "scope": cls._summarize_scope(arguments.get("scope")),
@@ -171,6 +174,8 @@ class UsageLoggingMiddleware(Middleware):
                 summary["top_per_group"] = cls._summarize_top_per_group(
                     arguments.get("top_per_group")
                 )
+            if "timezone" in arguments:
+                summary["has_timezone"] = True
             return summary
         if tool == "qso.compare_sets":
             return {

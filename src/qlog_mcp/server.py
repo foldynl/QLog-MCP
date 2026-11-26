@@ -42,6 +42,7 @@ from .qso import (
     QsoSchemaFormat,
     QsoSchemaOperation,
     QsoSetSpec,
+    QsoTimezone,
     SetComparisonSort,
     SortSpec,
 )
@@ -155,6 +156,9 @@ def create_server(
             "only to inspect malformed legacy list text. For a "
             "whole band or an approximate reference such as 14 MHz, filter by band; use "
             "frequency only for an exact frequency or subrange. Use "
+            "local_day/local_hour/local_weekday with an explicit operator IANA timezone in "
+            "qso.query or qso.aggregate for local routines; scope dates and other time fields "
+            "stay UTC. Do not infer the operator's timezone from the server or client. Use "
             "the cached catalog schema before catalog.query or catalog.match_qso to discover "
             "which QLog reference directories, semantic fields, and QSO mappings are "
             "available. When a catalog has contacted- and logging-station mappings, use "
@@ -762,7 +766,8 @@ def create_server(
         description=(
             "Search individual QSOs with a required station scope and optional semantic "
             "filters, projection, sorting, and pagination. List fields support exact semantic "
-            "item operators; contains remains a raw-text diagnostic fallback."
+            "item operators; contains remains a raw-text diagnostic fallback. Calendar fields "
+            "can be filtered; use local_* with timezone for the operator's local routines."
         ),
         annotations=READ_ONLY_TOOL,
     )
@@ -816,6 +821,7 @@ def create_server(
                 description="Zero-based row offset; use page.next_offset for the next page.",
             ),
         ] = 0,
+        timezone: QsoTimezone = "UTC",
     ) -> Annotated[
         dict[str, Any],
         Field(
@@ -825,12 +831,13 @@ def create_server(
                 "has_more, and next_offset; use next_offset only when has_more is true. "
                 "Missing or unparseable date/time values project as null. For first/last "
                 "known time, filter its field with is_not_null before sorting. An empty "
-                "known-time result does not imply that the scope contains no QSOs."
+                "known-time result does not imply that the scope contains no QSOs. A "
+                "non-default timezone is echoed at the root and applies only to local_* fields."
             )
         ),
     ]:
         return await qso.query(
-            scope, filters, fields, one_per_group, sort, limit, offset
+            scope, filters, fields, one_per_group, sort, limit, offset, timezone
         )
 
     @server.tool(
@@ -955,6 +962,7 @@ def create_server(
             "fixed-size UTC time buckets, and safe arithmetic over numeric metric aliases. "
             "It can select a separate deterministic Top-N inside each aggregate partition. "
             "Calculated values can be filtered, ranked, and ordered before the result limit. "
+            "Use local_* fields with timezone for local calendar filters and grouping. "
             "All returned field aliases must be unique regardless of letter case. "
             "Use qlog.get_schema for field-specific functions and exact processing semantics."
         ),
@@ -1061,6 +1069,7 @@ def create_server(
                 description="Maximum number of aggregate groups to return, from 1 to 1000.",
             ),
         ] = 100,
+        timezone: QsoTimezone = "UTC",
     ) -> Annotated[
         dict[str, Any],
         Field(
@@ -1070,7 +1079,8 @@ def create_server(
                 "contains their ordered output-name list and every row contains those numeric "
                 "or null values after the metric fields. With top_per_group, rows excluded by "
                 "its per-partition limit are intentional; truncated=true only means the root "
-                "limit omitted additional selected rows after final ordering."
+                "limit omitted additional selected rows after final ordering. A non-default "
+                "timezone is echoed at the root and applies only to local_* fields."
             )
         ),
     ]:
@@ -1085,6 +1095,7 @@ def create_server(
             top_per_group,
             order_by,
             limit,
+            timezone,
         )
 
     return server
