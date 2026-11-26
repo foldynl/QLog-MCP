@@ -15,13 +15,14 @@ This page is the precise tool contract. For the user-oriented view, start with t
 | Find a few recent cluster spots with a selected DXCC status | `qlog.get_live_context(bandmap={"dxcc_status": ["new_entity"], "limit": 5})` | Filters the displayed Band Map band in QLog before limiting the result |
 | Learn what this server/database can support | `qlog.get_capabilities`, `qlog.get_schema` | Separates server features from fields available in this database |
 | Inspect one or a small page of actual QSOs | `qso.query` | Returns selected semantic fields with filters, sorting, and pagination |
+| Describe operating history for opportunity selection | `qso.operating_patterns` | Summarizes repeated choices and recorded activities with distinct-day counts |
 | Count or compare many QSOs | `qso.aggregate` | Calculates metrics in SQLite and returns aggregate rows only |
 | Compare keys from two QSO populations | `qso.compare_sets` | Performs set algebra and per-side QSO summaries in SQLite |
 | Look up a directory entry | `catalog.query` | Returns directory facts, not award decisions |
 | Find catalog entries present or absent in the log | `catalog.match_qso` | Compares distinct semantic keys without returning QSO content |
 | Compare a downloaded club roster with QSOs | `membership.match_qso` | Uses each QSO date |
 
-The eleven public tools are:
+The twelve public tools are:
 
 - `qlog.get_context`
 - `qlog.get_live_context`
@@ -31,6 +32,7 @@ The eleven public tools are:
 - `catalog.query`
 - `catalog.match_qso`
 - `membership.match_qso`
+- `qso.operating_patterns`
 - `qso.aggregate`
 - `qso.compare_sets`
 - `qso.query`
@@ -93,10 +95,12 @@ definitions are preserved as field-specific overrides or inline metadata. Resolv
 before selecting operators, aggregate functions, or interpreting enum values. References are
 schema metadata; query arguments continue to use semantic field names and actual values.
 
-Optional `operations` selects documentation for `query`, `aggregate`, or `compare_sets` in
+Optional `operations` selects documentation for `query`, `aggregate`, `compare_sets`,
+or `operating_patterns` in
 either format. All fields, actual `default_fields`, and common filtering metadata remain
 present. The `aggregation` section is included when `aggregate` is selected; `set_comparison`
-is included when `compare_sets` is selected. Omitted or null `operations` includes all
+is included when `compare_sets` is selected. The `operating_patterns` section is
+included when its operation is selected. Omitted or null `operations` includes all
 sections; an empty list or unknown operation is invalid. Selecting documentation does not
 disable tools or indicate that an omitted operation is unsupported. Reuse known definitions
 and request additional operation documentation when first needed.
@@ -255,6 +259,87 @@ and directs the caller to refresh `qlog.list_live_sources`. It does not silently
 request to all sources. A source's presence in the list does not imply connection or readiness.
 Live values do not choose or change the station scope for historical QSO operations.
 The `runtime` flags in `qlog.get_capabilities` describe tool support, not QLog availability.
+
+## Operating history for opportunity selection
+
+Call `qso.operating_patterns` with a required `scope` and optional semantic `filters`.
+Reuse the selection from `qlog.get_context`. Select a single `operator_callsigns` entry
+to describe a person. A broader selection describes the station population.
+Use scope dates to choose a recent interval or a historical period. Every filter applies
+before the evidence counts and the first contact of each day are selected.
+
+```json
+{
+  "scope": {
+    "station_scope": "callsign",
+    "station_callsigns": [{"callsign": "OK1ABC"}],
+    "operator_callsigns": ["OK1ABC"],
+    "date_from": "2025-12-01",
+    "date_to": "2026-11-30"
+  }
+}
+```
+
+The response supplies `subject`, `scoped_qsos`, `excluded_qsos`, `calendar_months`,
+`available_fields`, `unavailable_fields`, `contest_days` and `contexts`.
+Explicit SWL reports and explicitly incomplete or uncertain contacts
+(`swl=Y` or `qso_complete=N,NIL,?`) are excluded once. Otherwise unmarked rows remain
+eligible. Missing exclusion fields appear in `unavailable_fields`.
+
+Each observed context supplies complete QSO counts, distinct active days, months and
+years, first/last dated evidence and the count of missing timestamps.
+Contexts cover the overall selection, tagged/untagged contest QSOs, each recognized
+ADIF propagation code, and logging/contacted POTA, SOTA, WWFF and IOTA references.
+Propagation with an available but blank field is `unknown`; an unsupported stored code
+is `unrecognized`. Missing fields remove the corresponding contexts. POTA supports
+dedicated references and legacy SIG/INFO representation, counting a QSO once per side.
+Only explicitly recorded propagation establishes SAT or EME. Q65, a satellite name
+alone, a callsign suffix, or an island reference carries no extra inferred intent.
+
+A context also has `band_modes`, at most three pairs ordered by active days descending,
+QSO count descending, then band and mode ascending. Each pair supplies its QSO count,
+active days, opening days and last dated evidence. An opening is the first dated QSO
+**within the context** on a UTC day, with contact identity breaking time ties. Missing
+band/mode on that first QSO stays unclassified. `classified_band_mode_qsos` and
+`omitted_band_modes` expose missing data and additional pairs. `utc_blocks` gives
+QSO and active-day counts for each occupied six-hour UTC block (start hours 0, 6, 12, 18).
+
+To look up a band/mode pair omitted from TOP 3, call `qso.operating_patterns` again
+with the same scope. Combine the original filters with the band's and mode's `eq`
+conditions using `logic="and"`. Preserve an existing filter unchanged inside `groups`,
+especially when it uses `or` or negation. This applies the same SWL/incomplete exclusions
+and activity recognition, including legacy program references.
+
+Read `qso_count`, `active_days` and `last_qso` from the lookup's context with the same
+`dimension`, `value` and `side` as the original context. If that context has no eligible
+matching contacts, it is absent from the lookup. Use the original context's
+`evidence.active_days` for the presence-share denominator. For example, two SAT-active
+days with the pair out of fourteen originally observed SAT-active days give 2/14.
+The lookup's `opening_days` describe first contacts after filtering to that pair.
+Original day-opening shares use the original result.
+
+Empty months add no observations. `calendar_months` uses explicit scope bounds,
+falling back to the first/last eligible dated contact for a missing bound. It is null
+when a bound cannot be determined. A fully bounded empty selection still has a calendar
+span. Empty eligible selections have no contexts. Undated contacts contribute to QSO
+counts and missing-time coverage only. `contest_days` separates tagged-only,
+untagged-only and mixed UTC days; it is null if tagging is unavailable.
+
+For daily band/mode shares use the containing context's `evidence.active_days`.
+For an activity's participation share use the overall context's active days as denominator.
+Counts from overlapping contexts are non-additive. A satellite contest contact from a
+park can appear in all three contexts. A logging-side park reference describes the local
+station's recorded location; a contacted-side reference describes the other station.
+An absent contest or program tag gives no evidence about participation. An IOTA
+reference can belong to a permanent island resident.
+
+Match a context to actual opportunity metadata, honor the operator's current objective
+and show the supporting active-day count and last occurrence. A recorded activity
+can be useful even when it appears infrequently. The returned counts describe the
+selected log. They supply neither a calibrated preference score nor a change date.
+For dated changes or customized comparisons use `qso.aggregate` on explicit periods.
+The QSO schema's `operating_patterns` section advertises available evidence fields
+and fixed result limits.
 
 ## QSO set comparison
 

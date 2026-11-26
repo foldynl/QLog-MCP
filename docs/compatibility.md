@@ -41,6 +41,7 @@ operators, aggregate functions, cardinality, and any catalog mapping.
 | --- | --- | --- |
 | Default QSO fields | Columns in `contacts` | The default projection is reduced where possible |
 | Explicit projection/filter/sort/group/metric | The requested source column(s) | The request fails with a clear compatibility error |
+| `qso.operating_patterns` | Optional semantic evidence fields | Available/unavailable fields are listed; unsupported contexts disappear, and explicit filters on unavailable fields fail |
 | `qso.compare_sets` key | Both requested semantic fields and their required columns | The request fails with a clear compatibility error; other QSO operations remain available |
 | `grid4`, `my_grid4` | `gridsquare`, `my_gridsquare` | Each derived field disappears independently |
 | Profile scope | `station_profiles(profile_name, callsign, locator)` plus matching station fields | Profile scope is unavailable; callsign scope can still work |

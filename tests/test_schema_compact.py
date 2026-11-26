@@ -70,6 +70,7 @@ async def test_compact_schema_preserves_every_definition_and_full_default(
         "list_values",
         "set_comparison",
         "aggregation",
+        "operating_patterns",
     }
     assert expand_schema(compact) == original
     assert list(compact["fields"]) == list(original["fields"])
@@ -128,11 +129,12 @@ async def test_shared_defaults_preserve_field_exceptions(
 @pytest.mark.parametrize(
     "operations,omitted",
     [
-        (["query"], {"aggregation", "set_comparison"}),
-        (["aggregate"], {"set_comparison"}),
-        (["compare_sets"], {"aggregation"}),
-        (["query", "aggregate", "compare_sets"], set()),
-        (["query", "query"], {"aggregation", "set_comparison"}),
+        (["query"], {"aggregation", "set_comparison", "operating_patterns"}),
+        (["aggregate"], {"set_comparison", "operating_patterns"}),
+        (["compare_sets"], {"aggregation", "operating_patterns"}),
+        (["query", "aggregate", "compare_sets", "operating_patterns"], set()),
+        (["operating_patterns"], {"aggregation", "set_comparison"}),
+        (["query", "query"], {"aggregation", "set_comparison", "operating_patterns"}),
     ],
 )
 async def test_operation_selection_changes_only_requested_documentation(
@@ -219,7 +221,9 @@ async def test_compact_schema_contract_is_explained_before_database_access() -> 
     assert properties["format"]["enum"] == ["full", "compact"]
     operation_list = properties["operations"]["anyOf"][0]
     assert operation_list["minItems"] == 1
-    assert set(operation_list["items"]["enum"]) == {"query", "aggregate", "compare_sets"}
+    assert set(operation_list["items"]["enum"]) == {
+        "query", "aggregate", "compare_sets", "operating_patterns"
+    }
     assert "field_types" in tool.output_schema["description"]
     assert "type_ref" in tool.output_schema["description"]
     assert "override" in tool.output_schema["description"]

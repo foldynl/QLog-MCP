@@ -146,6 +146,11 @@ class UsageLoggingMiddleware(Middleware):
                 "limit": cls._integer(arguments.get("limit"), 100),
                 "offset": cls._integer(arguments.get("offset"), 0),
             }
+        if tool == "qso.operating_patterns":
+            return {
+                "scope": cls._summarize_scope(arguments.get("scope")),
+                "filters": cls._summarize_filters(arguments.get("filters")),
+            }
         if tool == "qso.aggregate":
             summary = {
                 "scope": cls._summarize_scope(arguments.get("scope")),

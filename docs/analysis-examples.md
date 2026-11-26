@@ -350,3 +350,23 @@ time interval, one aggregate request can produce neutral building blocks:
 After external rules supply point values, the LLM can express their arithmetic with numeric
 literals and let QLog MCP calculate it over the neutral counts. QLog MCP still neither labels
 the retained rows as official duplicates nor treats the example result as an official score.
+
+## Match operating history to current opportunities
+
+After the operator chooses the station scope, call `qso.operating_patterns` with that
+scope and, for example, the last twelve calendar months in its explicit date bounds.
+Use `qlog.list_live_sources` and the runtime schema before reading the displayed
+Band Map with `qlog.get_live_context(bandmap={"limit": 10})`.
+
+For a spot explicitly marked as satellite activity, look up the SAT propagation context.
+Explain the distinct active-day count and last QSO rather than relying on total QSO
+volume. On a mixed contest day the tagged and untagged contexts describe their own rows.
+A few large contests therefore cannot inflate the number of distinct active days.
+The compact Band Map metadata does not establish EME or a park reference. Use another
+verified source for such an opportunity. Match a contacted-side program reference
+when suggesting a park to contact; logging-side park history has a different meaning.
+
+Respect the operator's stated goal even when the proposed activity is new to the log.
+Evaluate personalization on the same candidate snapshots and filters as the original
+order. This tool supplies historical evidence; the operator's judgment determines
+whether it improves the recommendations.

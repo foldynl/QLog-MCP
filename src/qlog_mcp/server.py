@@ -26,6 +26,7 @@ from .database import Database
 from .discovery import discover_database
 from .errors import InvalidQueryError
 from .geography import NearSearch
+from .operating_patterns import OperatingPatterns
 from .qso import (
     MAX_AGGREGATE_CALCULATIONS,
     AggregateCalculation,
@@ -102,7 +103,8 @@ def create_server(
             "Interpret null as unavailable "
             "or unknown and check per-field issues; null alone does not mean disconnected. "
             "Live state and radio-control profiles do not choose or change historical QSO scope. "
-            "Before the first qso.query, qso.aggregate, or qso.compare_sets call, use "
+            "Before the first qso.query, qso.aggregate, qso.compare_sets or "
+            "qso.operating_patterns call, use "
             "qlog.get_context and ask "
             "the user to choose "
             "a station callsign (optionally a grid), a station profile, or all QSOs. Reuse the "
@@ -111,6 +113,15 @@ def create_server(
             "with per-reference qso_count, first_qso, or last_qso answers the question. Prefer "
             "qso.aggregate for other statistical questions and qso.compare_sets when a question "
             "compares keys from two QSO populations, so individual QSOs are not transferred. "
+            "Use qso.operating_patterns for compact historical evidence when personalizing "
+            "opportunities. Match its activity context to live candidate attributes and "
+            "prefer the operator's explicit objective over inferred interests. "
+            "Choose an explicit recent date interval when recent habits matter. Activity counts "
+            "are observations, not preference scores or future success probabilities. "
+            "For an omitted band/mode pair, repeat qso.operating_patterns with the same scope "
+            "and original filters AND band/mode equalities. Use presence counts and last_qso "
+            "from the same context dimension/value/side with the original denominator. "
+            "Lookup opening_days are recomputed after filtering. Blank activity tags remain unknown. "
             "For questions phrased 'for each X, return the top N Y', use qso.aggregate "
             "top_per_group; do not use one_per_group, which deduplicates individual QSOs before "
             "metrics are calculated. "
@@ -130,7 +141,8 @@ def create_server(
             "descriptions remain present, with shared field_types, enums and list_formats. "
             "Resolve type_ref, enum_ref and list_format_ref before choosing operators or "
             "interpreting values; field attributes override shared type defaults. Pass "
-            "operations for only the query, aggregate or compare_sets documentation needed. "
+            "operations for only the query, aggregate, compare_sets or operating_patterns "
+            "documentation needed. "
             "Fetch additional operation documentation when first needed; omitted sections "
             "do not mean those tools are unsupported. Query arguments remain unchanged. "
             "Do not call it before every operation; refresh it only after the MCP server or "
@@ -303,6 +315,7 @@ def create_server(
                 "query": True,
                 "aggregate": True,
                 "compare_sets": True,
+                "operating_patterns": True,
                 "fields": qso.supported_field_names(),
             },
             "catalog": {
@@ -365,9 +378,11 @@ def create_server(
                 min_length=1,
                 description=(
                     "QSO-only operation documentation to include: 'query', 'aggregate', "
-                    "'compare_sets'. Omit or use null for all. A non-empty selection retains "
-                    "all fields and common filtering metadata, but includes aggregation "
-                    "and set_comparison sections only when requested. This does not disable "
+                    "'compare_sets', 'operating_patterns'. Omit or use null for all. "
+                    "A non-empty selection retains "
+                    "all fields and common filtering metadata, but includes aggregation, "
+                    "set_comparison and operating_patterns sections only when requested. "
+                    "This does not disable "
                     "tools; fetch additional operation documentation when first needed."
                 ),
             ),
@@ -899,6 +914,38 @@ def create_server(
         ),
     ]:
         return await qso.compare_sets(left, right, relation, sort, limit, offset)
+
+    @server.tool(
+        name="qso.operating_patterns",
+        description=(
+            "Return compact operating-history evidence to help choose opportunities. "
+            "Counts distinct active UTC days as well as QSOs, with recent evidence, "
+            "band/mode choices and UTC time blocks in overall, contest, propagation "
+            "and logging/contacted program contexts. Missing activity tags remain unknown. "
+            "Use a single explicit operator scope for personal interpretation and date bounds "
+            "when recent history matters. Contexts overlap. Divide a band/mode pair's active_days "
+            "or opening_days by that same context's evidence.active_days. For activity "
+            "participation divide activity active_days by overall evidence.active_days. "
+            "When omitted_band_modes > 0, repeat qso.operating_patterns for an absent pair "
+            "with the same scope and "
+            "original filters AND band/mode equalities. Read qso_count, active_days and last_qso "
+            "from the same context dimension/value/side; keep the original denominator. "
+            "Lookup opening_days are recomputed after filtering. "
+            "Match historical context to actual opportunity metadata and honor the "
+            "operator's current objective; absent history does not disqualify new interests."
+        ),
+        annotations=READ_ONLY_TOOL,
+    )
+    async def operating_patterns(
+        scope: Annotated[
+            LogScope, Field(description="Required station selection and optional operator/date bounds.")
+        ],
+        filters: Annotated[
+            FilterGroup | None,
+            Field(description="Semantic filters applied before all counts and first-QSO selection."),
+        ] = None,
+    ) -> OperatingPatterns:
+        return await qso.operating_patterns(scope, filters)
 
     @server.tool(
         name="qso.aggregate",

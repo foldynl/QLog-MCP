@@ -20,6 +20,7 @@ EXPECTED_TOOLS = {
     "qlog.get_capabilities",
     "qlog.get_schema",
     "qso.aggregate",
+    "qso.operating_patterns",
     "qso.compare_sets",
     "qso.query",
 }
@@ -388,6 +389,7 @@ async def test_capabilities_tool_through_mcp_client() -> None:
     assert result.data["qso"]["query"] is True
     assert result.data["qso"]["aggregate"] is True
     assert result.data["qso"]["compare_sets"] is True
+    assert result.data["qso"]["operating_patterns"] is True
     assert result.data["catalog"] == {
         "query": True,
         "match_qso": True,

@@ -31,13 +31,21 @@ from .filters import (
     validate_filter_value,
     validate_scalar_value,
 )
+from .operating_patterns import (
+    PATTERN_FIELDS,
+    ContestDays,
+    Evidence,
+    OperatingContext,
+    OperatingPatterns,
+    operating_patterns_sql,
+)
 from .setops import SET_RELATION_DESCRIPTIONS, SetRelation, compile_set_comparison
 from .usage_log import record_sql
 
 FieldCardinality = Literal["one", "many"]
 FieldSide = Literal["contacted", "logging", "operator", "qso"]
 QsoSchemaFormat = Literal["full", "compact"]
-QsoSchemaOperation = Literal["query", "aggregate", "compare_sets"]
+QsoSchemaOperation = Literal["query", "aggregate", "compare_sets", "operating_patterns"]
 
 QSO_UPLOAD_STATUS_VALUES = {
     "Y": "Uploaded and accepted by the online service",
@@ -1939,6 +1947,90 @@ class QsoQuery:
         where_sql = " AND ".join(f"({part})" for part in where_parts) or "1 = 1"
         return columns, f"contacts AS c{self._autovalue_join(columns)}", where_sql, parameters
 
+    async def operating_patterns(
+        self,
+        scope: LogScope,
+        filters: FilterGroup | None,
+    ) -> OperatingPatterns:
+        """Summarize repeated recorded choices using the shared semantic source."""
+        async with self.database.connect() as connection:
+            await connection.execute("BEGIN")
+            columns, source, where, parameters = await self.compile_scoped_source(
+                connection, scope, filters
+            )
+            available = [name for name in PATTERN_FIELDS if QSO_FIELDS[name].available(columns)]
+            expressions = {
+                "id": QSO_FIELDS["id"].select_expression(),
+                "datetime": QSO_FIELDS["datetime"].select_expression(),
+            }
+            for name in PATTERN_FIELDS:
+                expressions[name] = (
+                    self._query_field(name, columns).select_expression()
+                    if name in available
+                    else "NULL"
+                )
+                if name in available:
+                    expressions[name] = f"NULLIF(TRIM(CAST({expressions[name]} AS TEXT)), '')"
+                    if name != "band":
+                        expressions[name] = f"UPPER({expressions[name]})"
+                    else:
+                        expressions[name] = f"LOWER({expressions[name]})"
+            totals_sql, context_sql = operating_patterns_sql(source, where, expressions)
+            totals = (await self._execute_sql(connection, totals_sql, parameters))[0]
+            rows = await self._execute_sql(connection, context_sql, parameters)
+
+        contexts = [
+            OperatingContext(
+                dimension=row["dimension"],
+                value=row["value"],
+                side=row["side"],
+                evidence=Evidence(**{name: row[name] for name in Evidence.model_fields}),
+                classified_band_mode_qsos=row["classified_band_mode_qsos"],
+                omitted_band_modes=max(0, row["band_mode_count"] - 3),
+                band_modes=json.loads(row["band_modes"]),
+                utc_blocks=json.loads(row["utc_blocks"]),
+            )
+            for row in rows
+        ]
+        overall = next((item for item in contexts if item.dimension == "overall"), None)
+        first = scope.date_from.isoformat() if scope.date_from else None
+        last = scope.date_to.isoformat() if scope.date_to else None
+        if overall is not None:
+            first = first or (overall.evidence.first_qso[:10] if overall.evidence.first_qso else None)
+            last = last or (overall.evidence.last_qso[:10] if overall.evidence.last_qso else None)
+        calendar_months = (
+            (int(last[:4]) - int(first[:4])) * 12 + int(last[5:7]) - int(first[5:7]) + 1
+            if first is not None and last is not None
+            else None
+        )
+        contest_days = None
+        if "contest_id" in available:
+            tagged = next(
+                (item for item in contexts if item.dimension == "contest" and item.value == "tagged"),
+                None,
+            )
+            untagged = next(
+                (item for item in contexts if item.dimension == "contest" and item.value == "untagged"),
+                None,
+            )
+            tagged_days = tagged.evidence.active_days if tagged else 0
+            untagged_days = untagged.evidence.active_days if untagged else 0
+            mixed = tagged_days + untagged_days - (overall.evidence.active_days if overall else 0)
+            contest_days = ContestDays(
+                tagged_only=tagged_days - mixed, untagged_only=untagged_days - mixed, mixed=mixed
+            )
+        operators = {value.strip().upper() for value in scope.operator_callsigns}
+        return OperatingPatterns(
+            subject="operator" if len(operators) == 1 and "" not in operators else "station_selection",
+            scoped_qsos=totals["scoped_qsos"],
+            excluded_qsos=totals["excluded_qsos"],
+            calendar_months=calendar_months,
+            available_fields=available,
+            unavailable_fields=[name for name in PATTERN_FIELDS if name not in available],
+            contest_days=contest_days,
+            contexts=contexts,
+        )
+
     async def schema(
         self,
         *,
@@ -2242,7 +2334,20 @@ class QsoQuery:
             },
         }
 
+        schema["operating_patterns"] = {
+            "evidence_fields": [name for name in PATTERN_FIELDS if name in available_fields],
+            "max_band_modes_per_context": 3,
+            "ordering": "active days descending, QSO count descending, band and mode ascending",
+            "contexts": ["overall", "contest", "propagation", "program"],
+            "semantics": (
+                "Observed activity conditional on scope and filters. Overlapping contexts "
+                "are non-additive. Missing tags are unknown; empty months have no weight. "
+                "Explicit SWL reports and incomplete/uncertain contacts are excluded."
+            ),
+        }
         if operations is not None:
+            if "operating_patterns" not in operations:
+                del schema["operating_patterns"]
             if "aggregate" not in operations:
                 del schema["aggregation"]
             if "compare_sets" not in operations:

@@ -35,7 +35,7 @@ The normal lifecycle is:
    operators, and profiles. This is the information needed to choose a scope.
 2. `qlog.get_schema` describes the semantic fields and operations available in the
    current database. The snapshot is reusable for the connection.
-3. `qso.query`, `qso.aggregate`, or `qso.compare_sets` compiles a scoped QSO request.
+3. `qso.query`, `qso.aggregate`, `qso.compare_sets` or `qso.operating_patterns` compiles a scoped QSO request.
    Aggregation and set comparison stay in SQLite, so summaries do not transfer the
    complete log.
 4. `catalog.query` reads reference-directory facts, while `catalog.match_qso` compares
@@ -48,6 +48,7 @@ The normal lifecycle is:
 | --- | --- | --- |
 | `server.py` | FastMCP construction, tool names, descriptions, and dependency wiring | Open the database during startup or implement query logic |
 | `qso.py` | QSO scope, semantic field registry, validation, SQL expressions, querying, aggregation, and QSO value sets | Expose physical SQLite names to clients |
+| `operating_patterns.py` | Typed evidence results and bounded SQL summaries from the validated QSO source | Open databases, define a separate filter compiler or rank live opportunities |
 | `catalog.py` | Catalog capability detection, catalog fields, catalog queries, and neutral set comparison | Decide whether a set is an award or contest result |
 | `geography.py` | Radius-search origin validation, grid centres, bounding boxes and approximate point distances | Fetch maps, calculate routes or determine park boundaries |
 | `setops.py` | SQL composition for relations and complete summaries between two validated value sets | Define scopes, fields, catalog rules, or public tools |
@@ -138,3 +139,8 @@ src/qlog_mcp/
 The CLI entry point is `__main__.py`; the public MCP surface is assembled by
 `server.create_server`. Tests exercise the same public tools through an in-process
 FastMCP client and representative temporary QLog databases.
+
+Operating-history summaries run through `QsoQuery.compile_scoped_source` and semantic
+field expressions. Two fixed summary statements execute within a single read
+transaction, keeping all counts on the same snapshot. SQLite groups evidence before
+returning bounded context rows and the top three band/mode choices per context.
