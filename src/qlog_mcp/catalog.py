@@ -27,8 +27,10 @@ from .filters import (
     validate_filter_value,
 )
 from .geography import NearSearch, distance_km
+from .qso import MAX_SET_PARTITION_FIELDS as MAX_MATCH_PARTITION_FIELDS
+from .qso import MAX_SET_PARTITIONS as MAX_MATCH_PARTITIONS
 from .qso import LogScope, QsoQuery
-from .setops import SetRelation, compile_set_comparison
+from .setops import SetRelation, compile_set_comparison, partition_join
 from .usage_log import record_sql
 
 CatalogMatchName = Literal[
@@ -52,8 +54,6 @@ CATALOG_NAMES: tuple[CatalogName, ...] = (
     "membership_clubs",
 )
 MAX_LIMIT = 1000
-MAX_MATCH_PARTITION_FIELDS = 3
-MAX_MATCH_PARTITIONS = 100
 GEOGRAPHIC_CATALOGS = {"pota", "sota", "wwff"}
 
 
@@ -1043,7 +1043,7 @@ class CatalogQuery:
         grouped_columns = ", ".join(
             f'MIN("{name}") AS "{name}"' for name in catalog_names
         )
-        set_summary_join = self._partition_join("p", "s", partition_aliases)
+        set_summary_join = partition_join("p", "s", partition_aliases)
         ctes = [
             *near_ctes,
             *qso_ctes,
@@ -1139,7 +1139,7 @@ class CatalogQuery:
         summary_partition_columns = ", ".join(
             f's."{name}" AS "{name}"' for name in partition_aliases
         )
-        item_summary_join = self._partition_join("s", "p", partition_aliases)
+        item_summary_join = partition_join("s", "p", partition_aliases)
         final_partition_order = ", ".join(
             f's."{name}" COLLATE NOCASE ASC'
             if partition_metadata[index][1] == "string"
@@ -1178,7 +1178,7 @@ class CatalogQuery:
             seen_partitions.add(identity)
             summaries.append(
                 {
-                    "partition": self._serialize_partition(
+                    "partition": self.qso.serialize_partition(
                         row, partition_aliases, partition_metadata
                     ),
                     "summary": {
@@ -1197,7 +1197,7 @@ class CatalogQuery:
             item = self._serialize_match_row(row, selected_names, resolved, relation)
             items.append(
                 {
-                    "partition": self._serialize_partition(
+                    "partition": self.qso.serialize_partition(
                         row, partition_aliases, partition_metadata
                     ),
                     **item,
@@ -1634,27 +1634,6 @@ class CatalogQuery:
                 else f'ON {catalog_join})'
             )
         )
-
-    @staticmethod
-    def _partition_join(
-        left_alias: str, right_alias: str, partition_columns: list[str]
-    ) -> str:
-        return " AND ".join(
-            f'{left_alias}."{name}" IS {right_alias}."{name}"'
-            for name in partition_columns
-        )
-
-    @staticmethod
-    def _serialize_partition(
-        row: aiosqlite.Row,
-        aliases: list[str],
-        metadata: list[tuple[str, str]],
-    ) -> dict[str, Any]:
-        result: dict[str, Any] = {}
-        for alias, (name, value_type) in zip(aliases, metadata, strict=True):
-            value = row[alias]
-            result[name] = bool(value) if value_type == "boolean" and value is not None else value
-        return result
 
     @staticmethod
     def _serialize_match_row(

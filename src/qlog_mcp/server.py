@@ -29,6 +29,7 @@ from .geography import NearSearch
 from .operating_patterns import OperatingPatterns
 from .qso import (
     MAX_AGGREGATE_CALCULATIONS,
+    MAX_SET_PARTITION_FIELDS,
     AggregateCalculation,
     AggregateHaving,
     AggregateMetric,
@@ -167,6 +168,8 @@ def create_server(
             "statistics with catalog facts. "
             "For catalog questions phrased 'for each X', use catalog.match_qso partition_by "
             "so the server compares every observed QSO partition in one call. "
+            "For two QSO populations compared 'for each X', use qso.compare_sets partition_by "
+            "to compare keys inside each group rather than across the whole log. "
             "Catalog data supplies facts for analysis; apply award or contest rules outside "
             "this server. Membership data "
             "covers only club lists the user downloaded into QLog, not all clubs. Before "
@@ -847,6 +850,7 @@ def create_server(
             "populations. Use this for set questions such as QSOs on one band but not another, "
             "stations in both periods, or contacted versus logging-station references. It "
             "returns aggregate evidence and never individual QSOs or contest/award decisions. "
+            "Use partition_by for comparisons such as FT8 versus CW DXCC separately per band. "
             "Read set_comparison in the QSO schema for compatible keys and result semantics."
         ),
         annotations=READ_ONLY_TOOL,
@@ -904,6 +908,20 @@ def create_server(
                 description="Zero-based item offset; use page.next_offset for the next page.",
             ),
         ] = 0,
+        partition_by: Annotated[
+            list[str] | None,
+            Field(
+                min_length=1,
+                max_length=MAX_SET_PARTITION_FIELDS,
+                description=(
+                    "Compare keys separately inside each combination of 1 to 3 scalar QSO "
+                    "fields, e.g. ['band']. Groups come from the union of both scopes before "
+                    "their side filters; empty groups retain zero summaries. At most 100 "
+                    "groups. Text dimensions ignore case and null dimensions form a group. "
+                    "All date/time dimensions use UTC. Omit for one comparison."
+                ),
+            ),
+        ] = None,
     ) -> Annotated[
         dict[str, Any],
         Field(
@@ -916,11 +934,15 @@ def create_server(
                 "right_qso_count, and left/right first/last valid UTC QSO-start timestamps. "
                 "QSO counts count filtered QSOs containing the key, with a list item counted at "
                 "most once per QSO. A missing side has count zero and null timestamps. Page "
-                "contains limit, offset, returned, has_more, and next_offset."
+                "contains limit, offset, returned, has_more, and next_offset. With partition_by, "
+                "summary is replaced by complete ordered summaries, each containing partition "
+                "and summary, and every item includes partition. Item pagination is global: "
+                "partition dimensions ascending, then sort and key; summaries remain complete "
+                "even for groups with no selected items or an offset beyond the last item."
             )
         ),
     ]:
-        return await qso.compare_sets(left, right, relation, sort, limit, offset)
+        return await qso.compare_sets(left, right, relation, sort, limit, offset, partition_by)
 
     @server.tool(
         name="qso.operating_patterns",

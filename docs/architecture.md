@@ -79,10 +79,13 @@ available columns before each operation, which lets the advertised capability su
 follow QLog schema evolution instead of hard-coding a QLog application release.
 
 `qso.compare_sets` asks `qso.py` to compile two complete scoped and filtered QSO key sets.
+With `partition_by`, it reuses the partitioned QSO compiler with separate CTE namespaces
+and compares keys inside each combination observed in either scope before side filters.
+It returns complete per-group summaries and globally paginated details in one SQL statement.
 `catalog.match_qso` compiles one catalog set and asks `qso.py` for the other. With
 `partition_by`, `qso.py` first derives the bounded scalar partitions from the station scope,
 then applies QSO filters inside each partition; the catalog set remains shared. Both paths use
-the small `setops.py` SQL composer for set relations and complete summary counts, then add
+the small `setops.py` SQL composer for partition joins, set relations and complete summary counts, then add
 their domain-specific detail rows and pagination. Results such as “left only” or “matched”
 are neutral relations, not award or contest decisions.
 

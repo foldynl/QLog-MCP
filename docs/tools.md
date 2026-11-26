@@ -355,12 +355,18 @@ For example, this returns every DXCC worked on 20 m but never on 15 m in the sel
   "left": {
     "scope": {"station_scope": "all"},
     "key": "dxcc",
-    "filters": {"conditions": [{"field": "band", "op": "eq", "value": "20m"}]}
+    "filters": {"conditions": [
+      {"field": "band", "op": "eq", "value": "20m"},
+      {"field": "dxcc", "op": "gt", "value": 0}
+    ]}
   },
   "right": {
     "scope": {"station_scope": "all"},
     "key": "dxcc",
-    "filters": {"conditions": [{"field": "band", "op": "eq", "value": "15m"}]}
+    "filters": {"conditions": [
+      {"field": "band", "op": "eq", "value": "15m"},
+      {"field": "dxcc", "op": "gt", "value": 0}
+    ]}
   },
   "relation": "left_only"
 }
@@ -379,6 +385,63 @@ summary always reports `left_values`, `right_values`, `both_values`, `left_only_
 `right_only_values`, and `either_values`, regardless of `limit`/`offset` pagination.
 Items may be sorted by the key or any returned count/timestamp field. The default order is
 key ascending; the default limit is 100 and the maximum is 1000.
+
+Optional `partition_by` compares the two sets independently inside each group, such as
+DXCC worked on FT8 but absent on CW **for each band**:
+
+```json
+{
+  "left": {
+    "scope": {"station_scope": "all"},
+    "key": "dxcc",
+    "filters": {"conditions": [
+      {"field": "mode", "op": "eq", "value": "FT8"},
+      {"field": "dxcc", "op": "gt", "value": 0}
+    ]}
+  },
+  "right": {
+    "scope": {"station_scope": "all"},
+    "key": "dxcc",
+    "filters": {"conditions": [
+      {"field": "mode", "op": "eq", "value": "CW"},
+      {"field": "dxcc", "op": "gt", "value": 0}
+    ]}
+  },
+  "relation": "left_only",
+  "partition_by": ["band"]
+}
+```
+
+Membership is tested inside the same group: a CW QSO on 15 m cannot remove a key from
+the FT8-only result on 20 m. Each side retains its independent scope and filters.
+Choose a narrower station/operator scope for personal results.
+
+Groups are the union of dimension combinations observed in either scope **before**
+that side's filters. A group remains even when both filtered key sets are empty.
+Only observed combinations are returned; missing months are not filled. When neither
+scope contains QSOs, `summaries` and `items` are empty. If only one scope is empty, groups
+from the other scope remain. One to three scalar semantic QSO fields are accepted.
+List and object dimensions are rejected; list-valued comparison keys still
+use normalized individual items. Text dimensions ignore case and surrounding whitespace;
+null, empty and whitespace-only dimension values share a group. Boolean dimensions retain
+their JSON type. Calendar dimensions, including `local_*` here, use UTC; this tool has no
+`timezone` argument.
+
+The union may contain at most 100 groups, including groups removed by side filters or
+without non-empty keys. Exceeding this limit is an error, not a truncated comparison;
+narrow the scopes or use fewer dimensions.
+
+Without `partition_by`, the existing `summary` response is unchanged. With it, the root
+contains `partition_by` and ordered `summaries` instead of `summary`. Each summary entry
+contains `partition` (dimension names and values) and the six complete set counts above.
+Every item also contains `partition`; its QSO counts and first/last times describe that
+key in that group only. A key occurring in two groups counts separately in each, so
+summing group counts is not a distinct-key count across the whole log.
+
+Item pagination is global: partition dimensions ascending, then requested `sort`, then
+key as a tie-breaker. Text dimensions sort case-insensitively and null dimensions sort
+first. All group summaries remain complete and ordered on every detail page, even when
+the chosen relation returns no item for a group or `offset` is beyond the last item.
 
 The tool reports neutral set membership. Contest duplicate selection and scoring remain in
 `qso.aggregate` after the caller chooses the external rule; award or activity meaning also

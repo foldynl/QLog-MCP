@@ -22,6 +22,14 @@ SET_RELATION_DESCRIPTIONS = {
 }
 
 
+def partition_join(left_alias: str, right_alias: str, columns: list[str]) -> str:
+    """Match validated partitions, including null dimensions and case-insensitive text."""
+    return " AND ".join(
+        f'{left_alias}."{name}" COLLATE NOCASE IS {right_alias}."{name}" COLLATE NOCASE'
+        for name in columns
+    )
+
+
 def compile_set_comparison(
     left_values: str,
     right_values: str,
@@ -38,7 +46,7 @@ def compile_set_comparison(
     """
     relation = SetRelation(relation)
     partitions = partition_columns or []
-    equality_parts = [f'l."{name}" IS r."{name}"' for name in partitions]
+    equality_parts = [partition_join("l", "r", partitions)] if partitions else []
     equality_parts.append('l."_key" = r."_key"')
     if case_insensitive:
         equality_parts[-1] = 'l."_key" COLLATE NOCASE = r."_key" COLLATE NOCASE'

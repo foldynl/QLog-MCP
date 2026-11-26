@@ -457,6 +457,8 @@ async def test_qlog_context_and_qso_schema(qlog_database) -> None:
         "left",
         "right",
         "summary",
+        "partition_by",
+        "summaries",
         "items",
         "page",
     }

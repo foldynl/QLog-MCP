@@ -43,6 +43,7 @@ operators, aggregate functions, cardinality, and any catalog mapping.
 | Explicit projection/filter/sort/group/metric | The requested source column(s) | The request fails with a clear compatibility error |
 | `qso.operating_patterns` | Optional semantic evidence fields | Available/unavailable fields are listed; unsupported contexts disappear, and explicit filters on unavailable fields fail |
 | `qso.compare_sets` key | Both requested semantic fields and their required columns | The request fails with a clear compatibility error; other QSO operations remain available |
+| `qso.compare_sets partition_by` | Requested scalar QSO dimensions and their source columns | Unavailable fields produce a compatibility error; list/object dimensions and more than 100 groups are rejected |
 | `grid4`, `my_grid4` | `gridsquare`, `my_gridsquare` | Each derived field disappears independently |
 | UTC and local calendar fields | Required `start_time`; local fields use packaged `tzdata` when system IANA data is absent | No additional QLog columns or database changes; unknown timezone names are rejected |
 | Profile scope | `station_profiles(profile_name, callsign, locator)` plus matching station fields | Profile scope is unavailable; callsign scope can still work |

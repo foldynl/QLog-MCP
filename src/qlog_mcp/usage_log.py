@@ -178,7 +178,7 @@ class UsageLoggingMiddleware(Middleware):
                 summary["has_timezone"] = True
             return summary
         if tool == "qso.compare_sets":
-            return {
+            summary = {
                 "left": cls._summarize_qso_set(arguments.get("left")),
                 "right": cls._summarize_qso_set(arguments.get("right")),
                 "relation": cls._identifier(arguments.get("relation")),
@@ -186,6 +186,9 @@ class UsageLoggingMiddleware(Middleware):
                 "limit": cls._integer(arguments.get("limit"), 100),
                 "offset": cls._integer(arguments.get("offset"), 0),
             }
+            if arguments.get("partition_by") is not None:
+                summary["partition_by"] = cls._identifiers(arguments.get("partition_by"))
+            return summary
         if tool == "catalog.query":
             return {
                 "catalog": cls._identifier(arguments.get("catalog")),

@@ -40,13 +40,15 @@ from .operating_patterns import (
     OperatingPatterns,
     operating_patterns_sql,
 )
-from .setops import SET_RELATION_DESCRIPTIONS, SetRelation, compile_set_comparison
+from .setops import SET_RELATION_DESCRIPTIONS, SetRelation, compile_set_comparison, partition_join
 from .usage_log import record_sql
 
 FieldCardinality = Literal["one", "many"]
 FieldSide = Literal["contacted", "logging", "operator", "qso"]
 QsoSchemaFormat = Literal["full", "compact"]
 QsoSchemaOperation = Literal["query", "aggregate", "compare_sets", "operating_patterns"]
+MAX_SET_PARTITION_FIELDS = 3
+MAX_SET_PARTITIONS = 100
 
 
 def _validate_timezone(value: str) -> str:
@@ -1689,6 +1691,7 @@ class QsoQuery:
         max_partitions: int,
         *,
         include_time_bounds: bool = False,
+        namespace: Literal["qso", "left", "right"] = "qso",
     ) -> tuple[list[str], list[Any], list[tuple[str, str]]]:
         """Compile QSO keys grouped inside partitions derived before QSO filters."""
         await self._register_sql_functions(connection)
@@ -1716,7 +1719,8 @@ class QsoQuery:
             else "1 = 1"
         )
 
-        source = f"contacts AS c{self._autovalue_join(columns)}"
+        autovalue_join = self._autovalue_join(columns)
+        source = f"contacts AS c{autovalue_join}"
         partition_aliases = [
             f"_partition_{index}" for index in range(len(partitions))
         ]
@@ -1738,14 +1742,7 @@ class QsoQuery:
             f'{expression} AS "{partition_aliases[index]}"'
             for index, (_, expression, _) in enumerate(partitions)
         )
-        partition_join = " AND ".join(
-            (
-                f'q."{name}" COLLATE NOCASE IS p."{name}" COLLATE NOCASE'
-                if partitions[index][2] == "string"
-                else f'q."{name}" IS p."{name}"'
-            )
-            for index, name in enumerate(partition_aliases)
-        )
+        partition_join_sql = partition_join("q", "p", partition_aliases)
 
         value = self._query_field(field_name, columns).select_expression()
         qso_time = (
@@ -1760,13 +1757,14 @@ class QsoQuery:
             else ""
         )
         key_collation = " COLLATE NOCASE" if field.value_type == "string" else ""
+        prefix = f"_{namespace}"
+        partition_prefix = "" if namespace == "qso" else prefix
 
         if field.cardinality == "many":
             qso_rows = (
-                '"_qso_rows" AS ('
+                f'"{prefix}_rows" AS ('
                 'SELECT c."id" AS "_contact_id", '
                 f'{qso_time} AS "_datetime", {qso_partition_select}, '
-                f"qlog_list_values('{field_name}', {value}) || char(31) AS \"_rest\", "
                 f'({matches}) AS "_matches" FROM {source} WHERE {scope_where})'
             )
             recursive_columns = ", ".join(
@@ -1782,26 +1780,30 @@ class QsoQuery:
             recursive_partitions = "".join(
                 f', "{name}"' for name in partition_aliases
             )
+            seed_partitions = "".join(f', q."{name}"' for name in partition_aliases)
             value_ctes = [
                 (
-                    f'"_qso_split"({recursive_columns}) AS ('
-                    'SELECT "_contact_id", "_datetime"'
-                    f'{recursive_partitions}, "_rest", NULL, "_matches" '
-                    'FROM "_qso_rows" UNION ALL '
+                    f'"{prefix}_split"({recursive_columns}) AS ('
+                    'SELECT q."_contact_id", q."_datetime"'
+                    f"{seed_partitions}, "
+                    f"qlog_list_values('{field_name}', {value}) || char(31), NULL, q.\"_matches\" "
+                    f'FROM "{prefix}_rows" AS q JOIN contacts AS c '
+                    'ON c."id" = q."_contact_id"'
+                    f'{autovalue_join} WHERE q."_matches" UNION ALL '
                     'SELECT "_contact_id", "_datetime"'
                     f"{recursive_partitions}, "
                     'substr("_rest", instr("_rest", char(31)) + 1), '
                     'substr("_rest", 1, instr("_rest", char(31)) - 1), "_matches" '
-                    'FROM "_qso_split" WHERE "_rest" <> \'\')'
+                    f'FROM "{prefix}_split" WHERE "_rest" <> \'\')'
                 ),
                 (
-                    '"_qso_items" AS ('
+                    f'"{prefix}_items" AS ('
                     'SELECT DISTINCT "_contact_id", "_datetime"'
-                    f'{recursive_partitions}, "_key", "_matches" FROM "_qso_split" '
+                    f'{recursive_partitions}, "_key", "_matches" FROM "{prefix}_split" '
                     'WHERE NULLIF(TRIM(CAST("_key" AS TEXT)), \'\') IS NOT NULL)'
                 ),
             ]
-            value_source = '"_qso_items"'
+            value_source = f'"{prefix}_items"'
         else:
             key = (
                 f"NULLIF(TRIM(CAST({value} AS TEXT)), '')"
@@ -1809,41 +1811,43 @@ class QsoQuery:
                 else value
             )
             qso_rows = (
-                '"_qso_rows" AS ('
+                f'"{prefix}_rows" AS ('
                 'SELECT c."id" AS "_contact_id", '
                 f'{qso_time} AS "_datetime", {qso_partition_select}, '
                 f'{key} AS "_key", ({matches}) AS "_matches" '
                 f"FROM {source} WHERE {scope_where})"
             )
             value_ctes = []
-            value_source = '"_qso_rows"'
+            value_source = f'"{prefix}_rows"'
 
         ctes = [
             qso_rows,
             (
-                '"_partition_sample" AS ('
-                f'SELECT {partition_columns} FROM "_qso_rows" '
+                f'"{partition_prefix}_partition_sample" AS ('
+                f'SELECT {partition_columns} FROM "{prefix}_rows" '
                 f"GROUP BY {partition_columns} ORDER BY {partition_order} "
                 f"LIMIT {max_partitions + 1})"
             ),
             (
-                '"_partition_meta" AS ('
-                'SELECT COUNT(*) AS "_partition_count" FROM "_partition_sample")'
+                f'"{partition_prefix}_partition_meta" AS ('
+                'SELECT COUNT(*) AS "_partition_count" '
+                f'FROM "{partition_prefix}_partition_sample")'
             ),
             (
-                '"_partitions" AS ('
+                f'"{partition_prefix}_partitions" AS ('
                 f'SELECT 1 AS "_present", {partition_columns} '
-                'FROM "_partition_sample" '
-                'WHERE (SELECT "_partition_count" FROM "_partition_meta") '
+                f'FROM "{partition_prefix}_partition_sample" '
+                f'WHERE (SELECT "_partition_count" FROM "{partition_prefix}_partition_meta") '
                 f"<= {max_partitions})"
             ),
             *value_ctes,
         ]
         ctes.append(
-            '"_qso_values" AS ('
+            f'"{prefix}_values" AS ('
             f'SELECT {partition_rows}, MIN(q."_key") AS "_key", '
             f'COUNT(*) AS "_qso_count"{time_bounds} '
-            f"FROM {value_source} AS q JOIN \"_partitions\" AS p ON {partition_join} "
+            f'FROM {value_source} AS q JOIN "{partition_prefix}_partitions" AS p '
+            f"ON {partition_join_sql} "
             'WHERE q."_matches" AND '
             'NULLIF(TRIM(CAST(q."_key" AS TEXT)), \'\') IS NOT NULL '
             f'GROUP BY {partition_group}, q."_key"{key_collation})'
@@ -1860,51 +1864,124 @@ class QsoQuery:
         sort: list[SetComparisonSort] | None,
         limit: int,
         offset: int,
+        partition_by: list[str] | None = None,
     ) -> dict[str, Any]:
         """Compare two independently scoped and filtered QSO value sets."""
         self._validate_page(limit, offset)
         relation = SetRelation(relation)
         left_field, _ = self._validate_set_keys(left.key, right.key)
+        if partition_by is not None and len(partition_by) > MAX_SET_PARTITION_FIELDS:
+            raise InvalidQueryError(
+                f"partition_by must contain at most {MAX_SET_PARTITION_FIELDS} fields"
+            )
+        summary_names = (
+            "left_values",
+            "right_values",
+            "both_values",
+            "left_only_values",
+            "right_only_values",
+            "either_values",
+        )
 
         async with self.database.connect() as connection:
-            left_ctes, left_parameters = await self.compile_value_set(
-                connection,
-                left.scope,
-                left.filters,
-                left.key,
-                "left",
-                include_time_bounds=True,
+            ctes: list[str] = []
+            parameters: list[Any] = []
+            partition_metadata: list[tuple[str, str]] = []
+            for namespace, side in (("left", left), ("right", right)):
+                if partition_by is not None:
+                    side_ctes, side_parameters, partition_metadata = (
+                        await self.compile_partitioned_value_set(
+                            connection,
+                            side.scope,
+                            side.filters,
+                            side.key,
+                            partition_by,
+                            MAX_SET_PARTITIONS,
+                            include_time_bounds=True,
+                            namespace=namespace,
+                        )
+                    )
+                else:
+                    side_ctes, side_parameters = await self.compile_value_set(
+                        connection,
+                        side.scope,
+                        side.filters,
+                        side.key,
+                        namespace,
+                        include_time_bounds=True,
+                    )
+                ctes.extend(side_ctes)
+                parameters.extend(side_parameters)
+            partition_aliases = [f"_partition_{index}" for index in range(len(partition_metadata))]
+            partition_columns = ", ".join(f'"{name}"' for name in partition_aliases)
+            partition_select = "".join(f's."{name}" AS "{name}", ' for name in partition_aliases)
+            partition_order = "".join(
+                f'"{alias}"' + (" COLLATE NOCASE" if value_type == "string" else "") + " ASC, "
+                for alias, (_, value_type) in zip(
+                    partition_aliases, partition_metadata, strict=True
+                )
             )
-            right_ctes, right_parameters = await self.compile_value_set(
-                connection,
-                right.scope,
-                right.filters,
-                right.key,
-                "right",
-                include_time_bounds=True,
-            )
+            if partition_by is not None:
+                ctes.extend(
+                    (
+                        (
+                            '"_partition_sample" AS ('
+                            f'SELECT {partition_columns} FROM "_left_partition_sample" UNION '
+                            f'SELECT {partition_columns} FROM "_right_partition_sample" '
+                            f"LIMIT {MAX_SET_PARTITIONS + 1})"
+                        ),
+                        (
+                            '"_partition_meta" AS ('
+                            'SELECT COUNT(*) AS "_partition_count" FROM "_partition_sample")'
+                        ),
+                    )
+                )
             case_insensitive = left_field.value_type == "string"
-            ctes = [
-                *left_ctes,
-                *right_ctes,
-                *compile_set_comparison(
+            ctes.extend(
+                compile_set_comparison(
                     "_left_values",
                     "_right_values",
                     relation,
                     case_insensitive=case_insensitive,
-                ),
-            ]
+                    partition_columns=partition_aliases,
+                )
+            )
             left_join = self._set_key_equality(
                 "s", "l", case_insensitive=case_insensitive
             )
             right_join = self._set_key_equality(
                 "s", "r", case_insensitive=case_insensitive
             )
-            order_sql = self._compile_set_comparison_sort(sort, case_insensitive)
+            key_order = self._compile_set_comparison_sort(sort, case_insensitive)
+            order_sql = partition_order + key_order
+            summary_source = '"_set_summary" AS s'
+            summary_select = "s.*"
+            page_join = "1 = 1"
+            if partition_by is not None:
+                left_join = partition_join("s", "l", partition_aliases) + " AND " + left_join
+                right_join = partition_join("s", "r", partition_aliases) + " AND " + right_join
+                summary_values = ", ".join(
+                    f'COALESCE(s."{name}", 0) AS "{name}"' for name in summary_names
+                )
+                ctes.append(
+                    '"_partition_summaries" AS (SELECT 1 AS "_partition_present", '
+                    + ", ".join(f'p."{name}" AS "{name}"' for name in partition_aliases)
+                    + f', {summary_values} FROM "_partition_sample" AS p '
+                    + 'LEFT JOIN "_set_summary" AS s ON '
+                    + partition_join("p", "s", partition_aliases)
+                    + ' WHERE (SELECT "_partition_count" FROM "_partition_meta") '
+                    + f"<= {MAX_SET_PARTITIONS})"
+                )
+                summary_source = (
+                    '"_partition_meta" AS m LEFT JOIN "_partition_summaries" AS s ON 1 = 1'
+                )
+                summary_select = 'm."_partition_count", s.*'
+                page_join = partition_join("s", "p", partition_aliases)
             ctes.extend(
                 (
                     (
                         '"_set_details" AS (SELECT 1 AS "_present", '
+                        f"{partition_select}"
                         's."_key" AS "key", '
                         'COALESCE(l."_qso_count", 0) AS "left_qso_count", '
                         'COALESCE(r."_qso_count", 0) AS "right_qso_count", '
@@ -1925,20 +2002,34 @@ class QsoQuery:
             sql = (
                 "WITH RECURSIVE "
                 + ", ".join(ctes)
-                + ' SELECT s.*, p."_present", p."key", '
+                + f' SELECT {summary_select}, p."_present", p."key", '
                 + 'p."left_qso_count", p."right_qso_count", '
                 + 'p."left_first_qso", p."left_last_qso", '
                 + 'p."right_first_qso", p."right_last_qso" '
-                + 'FROM "_set_summary" AS s LEFT JOIN "_page" AS p ON 1 = 1 '
+                + f'FROM {summary_source} LEFT JOIN "_page" AS p ON {page_join} '
                 + f"ORDER BY {order_sql}"
             )
-            parameters = [*left_parameters, *right_parameters, limit + 1, offset]
+            parameters.extend((limit + 1, offset))
             rows = await self._execute_sql(connection, sql, parameters)
 
+        if partition_by is not None and rows[0]["_partition_count"] > MAX_SET_PARTITIONS:
+            raise InvalidQueryError(
+                f"partition_by produced more than {MAX_SET_PARTITIONS} partitions; "
+                "narrow the scopes or use fewer fields"
+            )
         detail_rows = [row for row in rows if row["_present"] is not None]
         has_more = len(detail_rows) > limit
         items = [
             {
+                **(
+                    {
+                        "partition": self.serialize_partition(
+                            row, partition_aliases, partition_metadata
+                        )
+                    }
+                    if partition_by is not None
+                    else {}
+                ),
                 "key": self._serialize_set_key(row["key"], left_field),
                 "left_qso_count": row["left_qso_count"],
                 "right_qso_count": row["right_qso_count"],
@@ -1949,8 +2040,7 @@ class QsoQuery:
             }
             for row in detail_rows[:limit]
         ]
-        summary = rows[0]
-        return {
+        result = {
             "relation": relation.value,
             "left": {
                 "key": left.key,
@@ -1964,17 +2054,6 @@ class QsoQuery:
                     mode="json", exclude_defaults=True, exclude_none=True
                 ),
             },
-            "summary": {
-                name: summary[name]
-                for name in (
-                    "left_values",
-                    "right_values",
-                    "both_values",
-                    "left_only_values",
-                    "right_only_values",
-                    "either_values",
-                )
-            },
             "items": items,
             "page": {
                 "limit": limit,
@@ -1984,6 +2063,28 @@ class QsoQuery:
                 "next_offset": offset + limit if has_more else None,
             },
         }
+        if partition_by is None:
+            result["summary"] = {name: rows[0][name] for name in summary_names}
+        else:
+            summaries: list[dict[str, Any]] = []
+            seen: set[tuple[Any, ...]] = set()
+            for row in rows:
+                if row["_partition_present"] is None:
+                    continue
+                identity = tuple(row[name] for name in partition_aliases)
+                if identity not in seen:
+                    seen.add(identity)
+                    summaries.append(
+                        {
+                            "partition": self.serialize_partition(
+                                row, partition_aliases, partition_metadata
+                            ),
+                            "summary": {name: row[name] for name in summary_names},
+                        }
+                    )
+            result["partition_by"] = partition_by
+            result["summaries"] = summaries
+        return result
 
     async def compile_scoped_source(
         self,
@@ -2211,11 +2312,37 @@ class QsoQuery:
                     "List-valued keys are compared as normalized individual items and count "
                     "each item at most once per QSO."
                 ),
+                "partitioning": {
+                    "semantics": (
+                        "partition_by compares keys independently in each combination of scalar "
+                        "QSO dimensions observed in either scope before that side's filters. "
+                        "Text dimensions ignore case; null and empty dimensions form one group. "
+                        "All date/time dimensions use UTC."
+                    ),
+                    "max_fields": MAX_SET_PARTITION_FIELDS,
+                    "max_partitions": MAX_SET_PARTITIONS,
+                    "result": (
+                        "summary is replaced by ordered summaries entries containing partition "
+                        "and summary. Counts are distinct keys within that partition. Every "
+                        "observed group remains, including zero-count groups. summaries is empty "
+                        "only when neither scope contains QSOs. An empty side retains groups "
+                        "from the other scope. Each item includes its partition."
+                    ),
+                    "pagination": (
+                        "Items are paginated globally in ascending partition order, then sort "
+                        "and key order. All partition summaries remain complete on every page. "
+                        "The same key in different partitions is counted separately."
+                    ),
+                },
                 "result_fields": {
                     "relation": "The requested set relation used to select items.",
                     "left": "Left key and the station/date/operator scope applied to it.",
                     "right": "Right key and the station/date/operator scope applied to it.",
                     "summary": "Complete distinct-key counts, unaffected by pagination.",
+                    "partition_by": "Requested dimensions, present only with partitioning.",
+                    "summaries": (
+                        "Complete per-partition counts, replacing summary with partitioning."
+                    ),
                     "items": "Keys in the requested relation with per-side QSO evidence.",
                     "page": "Deterministic offset-pagination metadata for items only.",
                 },
@@ -2237,6 +2364,7 @@ class QsoQuery:
                     ),
                 },
                 "item_fields": {
+                    "partition": "Dimension values identifying this item's group, when requested.",
                     "key": "One distinct non-empty key selected by the requested relation.",
                     "left_qso_count": (
                         "Filtered left-side QSOs containing this key; a list item counts at "
@@ -3134,6 +3262,16 @@ class QsoQuery:
         return ", ".join(parts)
 
     @staticmethod
+    def serialize_partition(
+        row: aiosqlite.Row, aliases: list[str], metadata: list[tuple[str, str]]
+    ) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for alias, (name, value_type) in zip(aliases, metadata, strict=True):
+            value = row[alias]
+            result[name] = bool(value) if value_type == "boolean" and value is not None else value
+        return result
+
+    @staticmethod
     def _serialize_set_key(value: Any, field: QsoField) -> Any:
         return bool(value) if field.value_type == "boolean" else value
 
@@ -3215,7 +3353,7 @@ class QsoQuery:
                 )
             if field.cardinality != "one" or field.value_type == "object":
                 raise InvalidQueryError(
-                    f"QSO field {name!r} cannot be used in catalog.match_qso partition_by"
+                    f"QSO field {name!r} cannot be used in partition_by"
                 )
             resolved = QsoQuery._query_field(name, columns)
             result.append((name, resolved.aggregate_expression(), resolved.value_type))

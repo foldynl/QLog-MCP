@@ -19,6 +19,7 @@ Ask your AI assistant ordinary questions about your logbook, for example:
 
 - “Which DXCC entities did I work last year, and which have LoTW confirmation?”
 - “Which DXCC entities did I work on 20 m, but never on 15 m?”
+- “For each band, which DXCC entities did I work on FT8 but never on CW?”
 - “How did my CW activity change over the past six months?”
 - “On which weekend evenings do I usually operate, in Europe/Prague time?”
 - “Which opportunities fit the activities I repeatedly return to, including SAT or EME?”
